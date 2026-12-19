@@ -158,14 +158,16 @@ export function ProxyCategoryPill({ active }: { active: boolean }) {
       : state.mode === "system"
         ? tr("network.system")
         : currentProfile?.name || tr("network.customProxy");
-  const pillSub = isCustom
+  // 胶囊本体只保留状态点 + 名称 + 箭头，延迟/连通文案只进无障碍标签，
+  // 详细延迟点开二级菜单看，避免标题行一行放不下被挤到第二行。
+  const ariaSub = isCustom
     ? currentProbe
       ? currentProbe.ok
         ? tr("network.proxyConnectedMs", currentProbe.ms)
         : tr("network.proxyDisconnected")
       : tr("network.testing")
     : "";
-  const ariaLabel = `${tr("network.proxyAccess")} · ${pillName}${pillSub ? ` · ${pillSub}` : ""}`;
+  const ariaLabel = `${tr("network.proxyAccess")} · ${pillName}${ariaSub ? ` · ${ariaSub}` : ""}`;
 
   const sheetBody = (
     <div data-sheet-body="" className="flex flex-col min-h-0 max-h-full"
@@ -235,16 +237,11 @@ export function ProxyCategoryPill({ active }: { active: boolean }) {
         aria-label={ariaLabel}
         title={ariaLabel}
         onClick={() => { setOpen(true); void refresh(); }}
-        className="ios-source-pill pressable shrink-0"
+        className="ios-source-pill ios-category-proxy-pill pressable min-w-0"
       >
         <span aria-hidden="true"
           className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass(currentProbe, isCustom)}`} />
-        <span className="truncate">{pillName}</span>
-        {pillSub && (
-          <span className={`text-[11px] tabular-nums shrink-0 ${currentProbe ? (currentProbe.ok ? "text-mint" : "text-danger") : "text-mut"}`}>
-            {pillSub}
-          </span>
-        )}
+        <span className="truncate min-w-0">{pillName}</span>
         <IChevronDown size={13} className="shrink-0 text-mut" />
       </Button>
       {open && (isMobile

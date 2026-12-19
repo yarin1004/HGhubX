@@ -418,7 +418,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
             <h1 className="ios-page-title text-on shrink-0">{tr("nav.categories")}</h1>
             <span className="text-[13px] font-medium text-mut whitespace-nowrap">{tr("category.channels", totalChannels)}</span>
           </div>
-          <div className="flex items-center gap-2 min-w-0 flex-wrap justify-end">
+          <div className="flex items-center gap-2 min-w-0 flex-1 flex-nowrap justify-end">
             <ProxyCategoryPill active={active} />
             {isMobile && <ActiveSourcePill className="ios-category-source-pill" />}
           </div>

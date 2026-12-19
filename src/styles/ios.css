@@ -697,8 +697,9 @@ html.theme-light .ios-sort-menu button[aria-checked=true] { color:color-mix(in s
 :is(.plat-android,.plat-harmony,.plat-ios) .ios-textarea.ios-input { font-size:16px; }
 :is(.plat-android,.plat-harmony,.plat-ios) .ios-skip-seconds-entry { width:82px; }
 
-.ios-category-heading-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 10px; }
-.ios-category-heading-title { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ios-category-heading-row { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:8px; }
+.ios-category-heading-title { display:flex; flex-direction:column; gap:2px; min-width:0; flex-shrink:0; }
+.ios-category-proxy-pill.ios-source-pill.ios-button { flex-shrink:1; max-width:min(132px,34vw); }
 .ios-category-source-pill.ios-source-pill.ios-button { flex-shrink:0; max-width:100%; }
 .ios-profile-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px 10px; }
 .ios-profile-heading-actions { grid-column:2; grid-row:1; display:flex; align-items:center; gap:8px; }
