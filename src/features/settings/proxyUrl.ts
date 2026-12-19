@@ -43,32 +43,49 @@ export function parseProxyDraft(raw: string): ProxyDraftFields {
   if (!trimmed) {
     return { address: "", protocol: "http", host: "", port: "", username: "", password: "", hasAuth: false };
   }
-  const hasExplicitScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
-  const candidate = hasExplicitScheme ? trimmed : `http://${trimmed}`;
-  try {
-    const parsed = new URL(candidate);
-    const hasAuth = parsed.username.length > 0 || parsed.password.length > 0;
-    const cleanPath = parsed.pathname === "" || parsed.pathname === "/";
-    if (!parsed.host || !cleanPath || parsed.search || parsed.hash) {
-      return { address: trimmed, protocol: normalizeProtocol(parsed.protocol), host: parsed.hostname.includes(":") ? `[${parsed.hostname}]` : parsed.hostname, port: parsed.port, username: "", password: "", hasAuth };
+  // Parse the authority manually instead of via `new URL`: some WebViews
+  // (HarmonyOS ArkWeb) do not split userinfo/host/port for non-special
+  // schemes such as socks5://, which left the edit fields empty and made
+  // the profile list fall back to the raw URL including credentials.
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(trimmed);
+  const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : "http";
+  const rest = schemeMatch ? trimmed.slice(schemeMatch[0].length) : trimmed;
+  const delimIdx = rest.search(/[/?#]/);
+  const authority = delimIdx === -1 ? rest : rest.slice(0, delimIdx);
+  const atIdx = authority.lastIndexOf("@");
+  const userinfo = atIdx === -1 ? "" : authority.slice(0, atIdx);
+  const hostPort = atIdx === -1 ? authority : authority.slice(atIdx + 1);
+  const colonIdx = userinfo.indexOf(":");
+  const username = colonIdx === -1 ? safeDecode(userinfo) : safeDecode(userinfo.slice(0, colonIdx));
+  const password = colonIdx === -1 ? "" : safeDecode(userinfo.slice(colonIdx + 1));
+  let host = hostPort;
+  let port = "";
+  if (hostPort.startsWith("[")) {
+    const closeIdx = hostPort.indexOf("]");
+    if (closeIdx !== -1) {
+      host = hostPort.slice(0, closeIdx + 1);
+      const tail = hostPort.slice(closeIdx + 1);
+      if (tail.startsWith(":") && /^\d+$/.test(tail.slice(1))) port = tail.slice(1);
     }
-    const cleanAddress = hasExplicitScheme
-      ? `${parsed.protocol}//${parsed.host}`
-      : hasAuth
-        ? `http://${parsed.host}`
-        : trimmed;
-    return {
-      address: cleanAddress,
-      protocol: normalizeProtocol(parsed.protocol),
-      host: parsed.hostname.includes(":") ? `[${parsed.hostname}]` : parsed.hostname,
-      port: parsed.port,
-      username: safeDecode(parsed.username),
-      password: safeDecode(parsed.password),
-      hasAuth,
-    };
-  } catch {
-    return { address: trimmed, protocol: "http", host: trimmed, port: "", username: "", password: "", hasAuth: false };
+  } else {
+    const portIdx = hostPort.lastIndexOf(":");
+    if (portIdx !== -1 && /^\d+$/.test(hostPort.slice(portIdx + 1))) {
+      host = hostPort.slice(0, portIdx);
+      port = hostPort.slice(portIdx + 1);
+    }
   }
+  const protocol = normalizeProtocol(scheme);
+  // `address` is the masked display form: never include credentials.
+  const address = host ? `${protocol}://${host}${port ? `:${port}` : ""}` : "";
+  return {
+    address,
+    protocol,
+    host,
+    port,
+    username,
+    password,
+    hasAuth: username.length > 0 || password.length > 0,
+  };
 }
 
 /**

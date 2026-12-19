@@ -374,7 +374,7 @@ export function ProxySettingsOverlay({
             </div>
             <div>
               <label htmlFor="proxy-profile-name" className="block text-[14px] text-on mb-2">{tr("network.proxyProfileName")}</label>
-              <Input id="proxy-profile-name" aria-label={tr("network.proxyProfileName")} type="text" value={profileName}
+              <Input key={`${editingId}-proxy-profile-name`} id="proxy-profile-name" aria-label={tr("network.proxyProfileName")} type="text" value={profileName}
                 disabled={disabled} autoComplete="off" spellCheck={false}
                 className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
                 onChange={event => { setProfileName(event.target.value); change(); }} />
@@ -389,7 +389,7 @@ export function ProxySettingsOverlay({
             <div className="flex gap-3">
               <div className="flex-1 min-w-0">
                 <label htmlFor="proxy-host" className="block text-[14px] text-on mb-2">{tr("network.proxyHost")}</label>
-                <Input id="proxy-host" aria-label={tr("network.proxyHost")} type="text" value={host}
+                <Input key={`${editingId}-proxy-host`} id="proxy-host" aria-label={tr("network.proxyHost")} type="text" value={host}
                   disabled={disabled} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   placeholder="192.168.1.1" aria-invalid={!!error} aria-describedby={hintId}
                   className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
@@ -415,7 +415,7 @@ export function ProxySettingsOverlay({
               </div>
               <div className="w-28 shrink-0">
                 <label htmlFor="proxy-port" className="block text-[14px] text-on mb-2">{tr("network.proxyPort")}</label>
-                <Input id="proxy-port" aria-label={tr("network.proxyPort")} type="text" inputMode="numeric" value={port}
+                <Input key={`${editingId}-proxy-port`} id="proxy-port" aria-label={tr("network.proxyPort")} type="text" inputMode="numeric" value={port}
                   disabled={disabled} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   placeholder="7890" aria-invalid={!!error} aria-describedby={hintId}
                   className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
@@ -425,7 +425,7 @@ export function ProxySettingsOverlay({
             <div className={isMobile ? "space-y-3" : "grid grid-cols-2 gap-3"}>
               <div>
                 <label htmlFor="proxy-username" className="block text-[14px] text-on mb-2">{tr("network.proxyUsername")}</label>
-                <Input id="proxy-username" aria-label={tr("network.proxyUsername")} type="text" value={username}
+                <Input key={`${editingId}-proxy-username`} id="proxy-username" aria-label={tr("network.proxyUsername")} type="text" value={username}
                   disabled={disabled} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   placeholder={tr("account.optional")} aria-describedby={hintId}
                   className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
@@ -434,7 +434,7 @@ export function ProxySettingsOverlay({
               <div>
                 <label htmlFor="proxy-password" className="block text-[14px] text-on mb-2">{tr("network.proxyPassword")}</label>
                 <div className="relative">
-                  <Input id="proxy-password" aria-label={tr("network.proxyPassword")} type={passwordVisible ? "text" : "password"} value={password}
+                  <Input key={`${editingId}-proxy-password`} id="proxy-password" aria-label={tr("network.proxyPassword")} type={passwordVisible ? "text" : "password"} value={password}
                     disabled={disabled} autoComplete="off" autoCapitalize="none" spellCheck={false}
                     placeholder={tr("account.optional")} aria-describedby={hintId}
                     className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`} style={{ paddingRight: isMobile ? 52 : 42 }}
