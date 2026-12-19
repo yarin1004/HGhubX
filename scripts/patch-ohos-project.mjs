@@ -36,6 +36,10 @@
  *   经 `@kit.ScanKit`（`scanBarcode.startScanForResult`）拉起 HarmonyOS 系统预授权默认扫码界面
  *   （内置相册识码入口，无需在 `module.json5` 申请 `ohos.permission.CAMERA`），并在系统能力
  *   缺失或用户取消时回传明确结果供前端回退。
+ * - `WifiBridgePlugin`（`hghubx.wifi`）：
+ *   经 `@kit.ConnectivityKit`（`wifiManager.getLinkedInfo`）读取当前 WiFi SSID 供前端
+ *   WiFi 自动切换代理规则匹配，并在 `module.json5` 幂等补齐 `ohos.permission.GET_WIFI_INFO`
+ *   与定位权限（`APPROXIMATELY_LOCATION` / `LOCATION`，含 reason 字符串资源与 usedScene）。
  * - `module.json5` 原生库压缩：
  *   为 `entry_mobile` / `entry_desktop` 统一幂等开启 `"compressNativeLibs": true`，避免 `.so` 以未压缩
  *   `ZIP_STORED` 形态打入 `.hap` 导致安装包体积翻倍（安装时由系统自动解压，多模块保持一致）。
@@ -3530,6 +3534,134 @@ export class ScanBridgePlugin extends AsyncPluginBase {
 }
 `;
 
+
+const WIFI_PLUGIN_ETS = `import {
+  AsyncPluginBase,
+  BridgeCallContext,
+  BridgeContextRequirement,
+  BridgeTypedValue,
+} from '@ohos-rs/ability';
+import { abilityAccessCtrl, bundleManager, Permissions } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { wifiManager } from '@kit.ConnectivityKit';
+
+const WIFI_REQUEST_TYPE = 'hghubx.wifi.SsidRequest';
+const WIFI_RESPONSE_TYPE = 'hghubx.wifi.SsidResponse';
+const WIFI_ERR_PERMISSION = 201;
+
+interface WifiSsidRequest {
+  requestPermission?: boolean;
+}
+
+class WifiSsidResponse {
+  readonly outcome: string;
+  readonly ssid: string;
+
+  constructor(outcome: string, ssid: string) {
+    this.outcome = outcome;
+    this.ssid = ssid;
+  }
+}
+
+function normalizeSsid(raw: string): string {
+  let ssid: string = typeof raw === 'string' ? raw.trim() : '';
+  if (ssid.length >= 2 && ssid.startsWith('"') && ssid.endsWith('"')) {
+    ssid = ssid.substring(1, ssid.length - 1);
+  }
+  if (ssid === '<unknown ssid>' || ssid === 'unknown ssid') {
+    return '';
+  }
+  return ssid;
+}
+
+export class WifiBridgePlugin extends AsyncPluginBase {
+  readonly id: string = 'hghubx.wifi';
+  readonly requires: BridgeContextRequirement[] = ['ability'];
+
+  private hasLocationPermission(): boolean {
+    try {
+      const bundleInfo: bundleManager.BundleInfo =
+        bundleManager.getBundleInfoForSelfSync(
+          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION,
+        );
+      const tokenId: number = bundleInfo.appInfo.accessTokenId;
+      const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+      return (
+        atManager.checkAccessTokenSync(tokenId, 'ohos.permission.APPROXIMATELY_LOCATION') ===
+        abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED
+      );
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  private async requestLocationPermission(context: BridgeCallContext): Promise<boolean> {
+    try {
+      const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+      const permissions: Permissions[] = [
+        'ohos.permission.APPROXIMATELY_LOCATION',
+        'ohos.permission.LOCATION',
+      ];
+      const result: abilityAccessCtrl.PermissionRequestResult =
+        await atManager.requestPermissionsFromUser(context.abilityContext, permissions);
+      return result.authResults.length > 0 && result.authResults[0] === 0;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  async invokeAsync(
+    action: string,
+    payload: BridgeTypedValue,
+    context: BridgeCallContext,
+  ): Promise<BridgeTypedValue> {
+    if (action !== 'current-ssid') {
+      throw new Error(\`Unsupported hghubx.wifi action '\${action}'\`);
+    }
+    if (
+      payload.typeName !== WIFI_REQUEST_TYPE ||
+      payload.value === null ||
+      payload.value === undefined ||
+      typeof payload.value !== 'object'
+    ) {
+      throw new Error(\`hghubx.wifi.current-ssid requires bridge type \${WIFI_REQUEST_TYPE}\`);
+    }
+    if (!context.isActive()) {
+      return { typeName: WIFI_RESPONSE_TYPE, value: new WifiSsidResponse('unavailable', '') };
+    }
+    const req = payload.value as WifiSsidRequest;
+    let granted: boolean = this.hasLocationPermission();
+    if (!granted && req.requestPermission === true) {
+      granted = await this.requestLocationPermission(context);
+      if (!context.isActive()) {
+        return { typeName: WIFI_RESPONSE_TYPE, value: new WifiSsidResponse('unavailable', '') };
+      }
+    }
+    try {
+      if (!wifiManager.isWifiActive()) {
+        return { typeName: WIFI_RESPONSE_TYPE, value: new WifiSsidResponse('not_connected', '') };
+      }
+      const info: wifiManager.WifiLinkedInfo = await wifiManager.getLinkedInfo();
+      const ssid: string = normalizeSsid(info.ssid);
+      if (ssid.length > 0) {
+        return { typeName: WIFI_RESPONSE_TYPE, value: new WifiSsidResponse('ok', ssid) };
+      }
+      return {
+        typeName: WIFI_RESPONSE_TYPE,
+        value: new WifiSsidResponse(granted ? 'not_connected' : 'permission_denied', ''),
+      };
+    } catch (err) {
+      const bErr = err as BusinessError | undefined | null;
+      const code: number = typeof bErr?.code === 'number' ? bErr.code : -1;
+      return {
+        typeName: WIFI_RESPONSE_TYPE,
+        value: new WifiSsidResponse(code === WIFI_ERR_PERMISSION ? 'permission_denied' : 'error', ''),
+      };
+    }
+  }
+}
+`;
+
 const BRIDGE_PLUGINS = [
   {
     className: "ShareBridgePlugin",
@@ -3560,6 +3692,12 @@ const BRIDGE_PLUGINS = [
     fileName: "ScanBridgePlugin.ets",
     fileStem: "ScanBridgePlugin",
     source: SCAN_PLUGIN_ETS,
+  },
+  {
+    className: "WifiBridgePlugin",
+    fileName: "WifiBridgePlugin.ets",
+    fileStem: "WifiBridgePlugin",
+    source: WIFI_PLUGIN_ETS,
   },
 ];
 
@@ -3964,7 +4102,7 @@ function findLastJson5TokenBefore(raw, openIndex, closeIndex) {
   return { lastChar, lastEnd };
 }
 
-function ensurePermission(moduleJson5Path, permissionName) {
+function ensurePermission(moduleJson5Path, permissionName, entryOverride) {
   if (!fs.existsSync(moduleJson5Path)) return false;
   const raw = fs.readFileSync(moduleJson5Path, "utf8");
   const existingRe = new RegExp(`["']${escapeRegExp(permissionName)}["']`);
@@ -3975,7 +4113,9 @@ function ensurePermission(moduleJson5Path, permissionName) {
     const after = raw.slice(insertAt);
     const trimmedAfter = after.replace(/^(?:\s|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*/, "");
     const trailingComma = trimmedAfter.startsWith("]") ? "" : ",";
-    const entry = `\n      {\n        "name": "${permissionName}"\n      }${trailingComma}`;
+    const entry = entryOverride
+      ? `\n      ${entryOverride}${trailingComma}`
+      : `\n      {\n        "name": "${permissionName}"\n      }${trailingComma}`;
     fs.writeFileSync(moduleJson5Path, raw.slice(0, insertAt) + entry + after);
     return true;
   }
@@ -3984,9 +4124,48 @@ function ensurePermission(moduleJson5Path, permissionName) {
     throw new Error(`[patch-ohos-project] ${moduleJson5Path} 缺少预期的 module 对象`);
   }
   const insertAt = moduleMatch.index + moduleMatch[0].length;
-  const block = `\n    "requestPermissions": [\n      {\n        "name": "${permissionName}"\n      }\n    ],`;
+  const block = entryOverride
+    ? `\n    "requestPermissions": [\n      ${entryOverride}\n    ],`
+    : `\n    "requestPermissions": [\n      {\n        "name": "${permissionName}"\n      }\n    ],`;
   fs.writeFileSync(moduleJson5Path, raw.slice(0, insertAt) + block + raw.slice(insertAt));
   return true;
+}
+
+
+function ensureStringResource(mainDir, name, value) {
+  const stringJsonPath = path.join(mainDir, "resources", "base", "element", "string.json");
+  if (!fs.existsSync(stringJsonPath)) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(stringJsonPath, "utf8"));
+  } catch {
+    return false;
+  }
+  if (!parsed || !Array.isArray(parsed.string)) return false;
+  if (parsed.string.some((item) => item && item.name === name)) return true;
+  parsed.string.push({ name, value });
+  fs.writeFileSync(stringJsonPath, `${JSON.stringify(parsed, null, 2)}\n`);
+  return true;
+}
+
+function ensureUserGrantPermission(moduleJson5Path, mainDir, permissionName) {
+  const reasonName = "wifi_location_reason";
+  if (!ensureStringResource(mainDir, reasonName, "用于读取当前 WiFi 名称以自动切换代理配置")) {
+    return false;
+  }
+  const entry = [
+    "{",
+    `        "name": "${permissionName}",`,
+    `        "reason": "$string:${reasonName}",`,
+    '        "usedScene": {',
+    '          "abilities": [',
+    '            "EntryAbility"',
+    "          ],",
+    '          "when": "inuse"',
+    "        }",
+    "      }",
+  ].join("\n");
+  return ensurePermission(moduleJson5Path, permissionName, entry);
 }
 
 function ensureAbilityBackgroundMode(moduleJson5Path, abilityName, mode) {
@@ -4180,6 +4359,7 @@ let bgPermCount = 0;
 let bgModeCount = 0;
 let deepLinkSkillCount = 0;
 let compressCount = 0;
+let wifiPermCount = 0;
 for (const entryDir of ["entry_mobile", "entry_desktop"]) {
   const mainDir = path.join(ohosRoot, entryDir, "src", "main");
   const abilityDir = path.join(mainDir, "ets", "entryability");
@@ -4209,6 +4389,15 @@ for (const entryDir of ["entry_mobile", "entry_desktop"]) {
   if (ensurePermission(moduleJson5Path, "ohos.permission.KEEP_BACKGROUND_RUNNING")) {
     bgPermCount += 1;
   }
+  if (ensurePermission(moduleJson5Path, "ohos.permission.GET_WIFI_INFO")) {
+    wifiPermCount += 1;
+  }
+  if (ensureUserGrantPermission(moduleJson5Path, mainDir, "ohos.permission.APPROXIMATELY_LOCATION")) {
+    wifiPermCount += 1;
+  }
+  if (ensureUserGrantPermission(moduleJson5Path, mainDir, "ohos.permission.LOCATION")) {
+    wifiPermCount += 1;
+  }
   if (ensureAbilityBackgroundMode(moduleJson5Path, "EntryAbility", "audioPlayback")) {
     bgModeCount += 1;
   }
@@ -4225,5 +4414,5 @@ if (patchedCount === 0) {
   throw new Error("[patch-ohos-project] 未找到任何 EntryAbility.ets，无法注入鸿蒙桥接插件");
 }
 console.log(
-  `[patch-ohos-project] 已向 ${patchedCount} 个 HarmonyOS entry 注入 ShareBridgePlugin / WindowBridgePlugin / HapticBridgePlugin / MediaBridgePlugin / ScanBridgePlugin（系统主题初始化 ${themePatchCount} 处，深链入口补丁 ${deepLinkAbilityCount} 处，新增 VIBRATE 权限 ${vibratePermCount} 处，新增 KEEP_BACKGROUND_RUNNING 权限 ${bgPermCount} 处，新增 audioPlayback 后台模式 ${bgModeCount} 处，新增 hghubx 深链 skill ${deepLinkSkillCount} 处，开启 compressNativeLibs ${compressCount} 处）`,
+  `[patch-ohos-project] 已向 ${patchedCount} 个 HarmonyOS entry 注入 ShareBridgePlugin / WindowBridgePlugin / HapticBridgePlugin / MediaBridgePlugin / ScanBridgePlugin / WifiBridgePlugin（系统主题初始化 ${themePatchCount} 处，深链入口补丁 ${deepLinkAbilityCount} 处，新增 VIBRATE 权限 ${vibratePermCount} 处，新增 KEEP_BACKGROUND_RUNNING 权限 ${bgPermCount} 处，新增 audioPlayback 后台模式 ${bgModeCount} 处，新增 hghubx 深链 skill ${deepLinkSkillCount} 处，开启 compressNativeLibs ${compressCount} 处，新增 WiFi/定位权限 ${wifiPermCount} 处）`,
 );

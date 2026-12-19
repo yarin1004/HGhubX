@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { api, isMobile, type ProxyMode, type ProxyProbe, type ProxyState } from "../../shared/api/api";
+import { api, isHarmony, isMobile, type ProxyMode, type ProxyProbe, type ProxyState, type WifiSsidResult } from "../../shared/api/api";
 import { classifyApiError } from "../../shared/api/errorFormat";
 import { useToast } from "../../shared/model/store";
 import { IChevR, IEye, IEyeOff, ILink } from "../../shared/ui/icons";
 import { Button, Input, SegmentedControl } from "../../shared/ui/ios/controls";
-import { DialogHeader, Modal, Sheet } from "../../shared/ui/ui";
+import { DialogHeader, Modal, Sheet, Toggle } from "../../shared/ui/ui";
 import { tr, trDynamic, N_, type MessageKey } from "../../shared/i18n";
 import { composeProxyFields, parseProxyDraft, type ProxyProtocol } from "./proxyUrl";
+import {
+  loadActiveProfileId,
+  loadProfiles,
+  loadWifiRule,
+  newProfileId,
+  storeProfiles,
+  storeWifiRule,
+  type ProxyProfile,
+  type ProxyWifiRule,
+} from "./proxyProfiles";
 
 const MODES: ProxyMode[] = ["system", "custom", "off"];
 const PROTOCOLS: ProxyProtocol[] = ["http", "https", "socks5"];
@@ -14,36 +24,7 @@ const PROTOCOL_LABELS: Record<ProxyProtocol, string> = { http: "HTTP", https: "H
 const LABELS: Record<ProxyMode, MessageKey> = { system: N_("network.system"), custom: N_("common.custom"), off: N_("common.direct") };
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : typeof error === "string" ? error : fallback;
 
-type ProxyProfile = { id: string; name: string; url: string };
 type ProfileProbe = { ok: boolean; ms: number };
-const PROFILES_KEY = "hghubx_proxy_profiles";
-const PROFILE_ACTIVE_KEY = "hghubx_proxy_profile_active";
-const newProfileId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-
-function loadProfiles(): ProxyProfile[] {
-  try {
-    const raw = localStorage.getItem(PROFILES_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is ProxyProfile =>
-      !!item && typeof item === "object"
-      && typeof (item as ProxyProfile).id === "string"
-      && typeof (item as ProxyProfile).name === "string"
-      && typeof (item as ProxyProfile).url === "string");
-  } catch {
-    return [];
-  }
-}
-
-function storeProfiles(profiles: ProxyProfile[], activeId: string) {
-  try {
-    localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
-    localStorage.setItem(PROFILE_ACTIVE_KEY, activeId);
-  } catch {
-    // 存储不可用时仅保留内存状态，不阻断代理切换。
-  }
-}
 
 /** 列表只展示脱敏地址（协议/主机/端口），不显示账号密码。 */
 function maskedAddress(url: string): string {
@@ -87,6 +68,10 @@ export function ProxySettingsOverlay({
   const [editingId, setEditingId] = useState("");
   const [profileName, setProfileName] = useState("");
   const [profileProbes, setProfileProbes] = useState<Record<string, ProfileProbe>>({});
+  const [testingId, setTestingId] = useState("");
+  const [wifiRule, setWifiRule] = useState<ProxyWifiRule>(() => loadWifiRule());
+  const [currentWifi, setCurrentWifi] = useState<WifiSsidResult | null>(null);
+  const [wifiBusy, setWifiBusy] = useState(false);
   const [testAllProgress, setTestAllProgress] = useState<{ done: number; total: number } | null>(null);
   const request = useRef(0);
   const probeGeneration = useRef(0);
@@ -105,8 +90,7 @@ export function ProxySettingsOverlay({
         stored = [{ id: newProfileId(), name: tr("network.proxyProfileDefault"), url: next.url || "" }];
         storeProfiles(stored, stored[0].id);
       }
-      let active = "";
-      try { active = localStorage.getItem(PROFILE_ACTIVE_KEY) || ""; } catch { active = ""; }
+      let active = loadActiveProfileId();
       if (!stored.some(profile => profile.id === active)) {
         active = (stored.find(profile => profile.url && profile.url === next.url) || stored[0]).id;
       }
@@ -124,7 +108,9 @@ export function ProxySettingsOverlay({
       setUsername(parsed.username);
       setPassword(parsed.password);
             setPasswordVisible(false);
+      setWifiRule(loadWifiRule());
       setReady(true);
+      void refreshCurrentWifi(false);
     } catch (failure) {
       if (generation === request.current) setLoadError(message(failure, tr("network.failedToReadProxySettingsPlease")));
     } finally {
@@ -154,6 +140,47 @@ export function ProxySettingsOverlay({
         onClose();
   };
   const change = () => { probeGeneration.current++; setProbe(null); setError(""); };
+  const refreshCurrentWifi = async (requestPermission: boolean): Promise<WifiSsidResult | null> => {
+    if (!isHarmony) {
+      const unavailable: WifiSsidResult = { outcome: "unavailable" };
+      setCurrentWifi(unavailable);
+      return unavailable;
+    }
+    setWifiBusy(true);
+    try {
+      const result = await api.wifiSsid(requestPermission);
+      setCurrentWifi(result);
+      return result;
+    } catch {
+      const failed: WifiSsidResult = { outcome: "error" };
+      setCurrentWifi(failed);
+      return failed;
+    } finally {
+      setWifiBusy(false);
+    }
+  };
+  const updateWifiRule = (patch: Partial<ProxyWifiRule>) => {
+    setWifiRule(previous => {
+      const next: ProxyWifiRule = { ...previous, ...patch };
+      if (next.enabled) {
+        if (!profiles.some(profile => profile.id === next.onProfileId)) {
+          next.onProfileId = activeId || profiles[0]?.id || "";
+        }
+        if (!profiles.some(profile => profile.id === next.offProfileId)) {
+          next.offProfileId = profiles.find(profile => profile.id !== next.onProfileId)?.id
+            || next.onProfileId;
+        }
+      }
+      storeWifiRule(next);
+      return next;
+    });
+  };
+  const useCurrentWifi = async () => {
+    const result = await refreshCurrentWifi(true);
+    if (result?.outcome === "ok" && result.ssid) {
+      updateWifiRule({ ssid: result.ssid });
+    }
+  };
   const selectProfile = (profile: ProxyProfile, force = false) => {
     if (pending.current && !force) return;
     const parsed = parseProxyDraft(profile.url);
@@ -212,6 +239,12 @@ export function ProxySettingsOverlay({
         window.dispatchEvent(new Event("hg:proxy-changed"));
       }
       const nextActive = wasActive ? fallback.id : activeId;
+      if (wifiRule.onProfileId === editingId || wifiRule.offProfileId === editingId) {
+        updateWifiRule({
+          onProfileId: wifiRule.onProfileId === editingId ? "" : wifiRule.onProfileId,
+          offProfileId: wifiRule.offProfileId === editingId ? "" : wifiRule.offProfileId,
+        });
+      }
       setProfiles(remaining);
       setActiveId(nextActive);
       storeProfiles(remaining, nextActive);
@@ -221,6 +254,22 @@ export function ProxySettingsOverlay({
     } finally {
       pending.current = false;
       setBusy("");
+    }
+  };
+  const testOneProfile = async (profile: ProxyProfile) => {
+    if (pending.current || !ready || testingId) return;
+    if (!profile.url) {
+      setProfileProbes(previous => ({ ...previous, [profile.id]: { ok: false, ms: 0 } }));
+      return;
+    }
+    setTestingId(profile.id);
+    try {
+      const result = await api.proxyTest("custom", profile.url);
+      setProfileProbes(previous => ({ ...previous, [profile.id]: { ok: result.ok, ms: result.ms } }));
+    } catch {
+      setProfileProbes(previous => ({ ...previous, [profile.id]: { ok: false, ms: 0 } }));
+    } finally {
+      setTestingId("");
     }
   };
   const testAllProfiles = async () => {
@@ -329,6 +378,67 @@ export function ProxySettingsOverlay({
         const hintId = `proxy-address-hint${error ? " proxy-form-error" : ""}`;
         return (
           <div className="space-y-3">
+            <div className="rounded-2xl bg-s3/50 px-3.5 py-3 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[14px] text-on">{tr("network.proxyWifiAutoSwitch")}</span>
+                <Toggle on={wifiRule.enabled} disabled={disabled || !isHarmony}
+                  label={tr("network.proxyWifiAutoSwitch")}
+                  onChange={enabled => updateWifiRule({ enabled })} />
+              </div>
+              {!isHarmony
+                ? <p className="text-[12px] text-mut">{tr("network.proxyWifiUnavailable")}</p>
+                : <>
+                  <div>
+                    <label htmlFor="proxy-wifi-ssid" className="block text-[13px] text-mut mb-2">{tr("network.proxyWifiOnLabel")}</label>
+                    <div className="flex gap-2">
+                      <Input id="proxy-wifi-ssid" aria-label={tr("network.proxyWifiSsid")} type="text" value={wifiRule.ssid}
+                        disabled={disabled || !wifiRule.enabled} autoComplete="off" spellCheck={false}
+                        placeholder={tr("network.proxyWifiSsid")}
+                        className={`flex-1 min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+                        onChange={event => updateWifiRule({ ssid: event.target.value })} />
+                      <Button disabled={disabled || wifiBusy} onClick={() => { void useCurrentWifi(); }}
+                        className={`${isMobile ? "min-h-12" : "min-h-10"} px-3 text-primary shrink-0`}>
+                        {tr("network.proxyWifiUseCurrent")}
+                      </Button>
+                    </div>
+                    <select aria-label={tr("network.proxyWifiTargetProfile")}
+                      value={profiles.some(profile => profile.id === wifiRule.onProfileId) ? wifiRule.onProfileId : (activeId || profiles[0]?.id || "")}
+                      disabled={disabled || !wifiRule.enabled}
+                      className={`ios-input w-full mt-2 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+                      onChange={event => updateWifiRule({ onProfileId: event.target.value })}>
+                      {profiles.map(profile => (
+                        <option key={profile.id} value={profile.id}>{profile.name || tr("network.proxyProfileUnnamed")}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <span className="block text-[13px] text-mut mb-2">{tr("network.proxyWifiOffLabel")}</span>
+                    <select aria-label={tr("network.proxyWifiTargetProfile")}
+                      value={profiles.some(profile => profile.id === wifiRule.offProfileId)
+                        ? wifiRule.offProfileId
+                        : (profiles.find(profile => profile.id !== wifiRule.onProfileId)?.id || profiles[0]?.id || "")}
+                      disabled={disabled || !wifiRule.enabled}
+                      className={`ios-input w-full ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+                      onChange={event => updateWifiRule({ offProfileId: event.target.value })}>
+                      {profiles.map(profile => (
+                        <option key={profile.id} value={profile.id}>{profile.name || tr("network.proxyProfileUnnamed")}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <p role="status" className="text-[12px] text-mut">
+                    {currentWifi === null
+                      ? tr("network.loading")
+                      : currentWifi.outcome === "ok"
+                        ? tr("network.proxyWifiCurrent", currentWifi.ssid || "",
+                            profiles.find(profile => profile.id === activeId)?.name || tr("network.proxyProfileUnnamed"))
+                        : currentWifi.outcome === "not_connected"
+                          ? tr("network.proxyWifiNotConnected")
+                          : currentWifi.outcome === "permission_denied"
+                            ? tr("network.proxyWifiPermissionDenied")
+                            : tr("network.proxyWifiUnavailable")}
+                  </p>
+                </>}
+            </div>
             <div>
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[14px] text-on">{tr("network.proxyProfiles")}</span>
@@ -345,24 +455,33 @@ export function ProxySettingsOverlay({
                   const isActive = profile.id === activeId;
                   return (
                     <div key={profile.id}
-                      className={`flex items-center gap-2 px-3.5 py-2.5 rounded-2xl ${profile.id === editingId ? "bg-s3/70" : "hover:bg-[var(--p-hover)]"}`}>
-                      <Button disabled={disabled} onClick={() => selectProfile(profile)}
-                        aria-pressed={profile.id === editingId}
-                        className={`flex-1 min-w-0 text-left ${isMobile ? "min-h-12" : "min-h-10"}`}>
-                        <span className="block text-[14px] text-on truncate">{profile.name || tr("network.proxyProfileUnnamed")}</span>
-                        <span className="block text-[12px] text-mut truncate">{maskedAddress(profile.url)}</span>
-                      </Button>
-                      {profileProbe && (
-                        <span className={`text-[12px] tabular-nums shrink-0 ${profileProbe.ok ? "text-mint" : "text-danger"}`}>
-                          {profileProbe.ok ? tr("network.availableMs", profileProbe.ms) : tr("network.proxyProfileTestFailed")}
-                        </span>
-                      )}
-                      {isActive
-                        ? <span className="text-[12px] text-mint shrink-0 px-2">{tr("network.proxyProfileInUse")}</span>
-                        : <Button disabled={disabled} onClick={() => { void switchProfile(profile); }}
-                            className={`${isMobile ? "min-h-12" : "min-h-10"} px-3 text-primary shrink-0`}>
-                            {tr("network.proxyProfileSwitch")}
-                          </Button>}
+                      className={`px-3.5 py-2.5 rounded-2xl ${profile.id === editingId ? "bg-s3/70" : "hover:bg-[var(--p-hover)]"}`}>
+                      <div className="flex items-center gap-2">
+                        <Button disabled={disabled} onClick={() => selectProfile(profile)}
+                          aria-pressed={profile.id === editingId}
+                          className={`flex-1 min-w-0 text-left ${isMobile ? "min-h-12" : "min-h-10"}`}>
+                          <span className="block text-[14px] text-on truncate">{profile.name || tr("network.proxyProfileUnnamed")}</span>
+                          <span className="block text-[12px] text-mut truncate">{maskedAddress(profile.url)}</span>
+                        </Button>
+                        {profileProbe && (
+                          <span className={`text-[12px] tabular-nums shrink-0 ${profileProbe.ok ? "text-mint" : "text-danger"}`}>
+                            {profileProbe.ok ? tr("network.availableMs", profileProbe.ms) : tr("network.proxyProfileTestFailed")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <Button variant="secondary" disabled={disabled || !!testingId}
+                          onClick={() => { void testOneProfile(profile); }}
+                          className={`${isMobile ? "min-h-12" : "min-h-10"} px-4 shrink-0`}>
+                          {testingId === profile.id ? tr("network.testing") : tr("network.proxyProfileTestOne")}
+                        </Button>
+                        {isActive
+                          ? <span className="text-[13px] text-mint px-2">{tr("network.proxyProfileInUse")}</span>
+                          : <Button variant="primary" disabled={disabled} onClick={() => { void switchProfile(profile); }}
+                              className={`${isMobile ? "min-h-12" : "min-h-10"} px-4 shrink-0`}>
+                              {tr("network.proxyProfileSwitch")}
+                            </Button>}
+                      </div>
                     </div>
                   );
                 })}

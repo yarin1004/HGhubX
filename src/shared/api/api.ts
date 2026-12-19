@@ -544,6 +544,9 @@ export const api = {
   tvPeerSync: (pairId: string, ipOverride?: string | null, portOverride?: number | null, includeSource = true, sync?: TvSyncData | null) =>
     call<TvBidirectionalSyncResult>("tv_peer_sync", { pairId, ipOverride: ipOverride ?? null, portOverride: portOverride ?? null, includeSource, sync: sync ?? null }),
   scanQrNative: () => invoke<NativeQrScanResult>("scan_qr_native"),
+  /* 当前 WiFi SSID（HarmonyOS 原生桥接；其余平台返回 unavailable）。requestPermission 为 true 时可拉起定位权限申请。 */
+  wifiSsid: (requestPermission = false) =>
+    invoke<WifiSsidResult>("wifi_ssid", { requestPermission }),
 
   /* 局域网互联 v2（跨端对称发现、加密握手、多源传输、分源片库同步与跨屏接力） */
   lanSessionStart: async (opts: {
@@ -725,6 +728,10 @@ export type ProxyState = {
   env_proxy?: boolean;
 };
 export type ProxyProbe = { ok: boolean; status?: number | null; ms: number; error?: string; via?: string };
+export type WifiSsidResult = {
+  outcome: "ok" | "not_connected" | "permission_denied" | "unavailable" | "error";
+  ssid?: string | null;
+};
 
 /** 自动选线：优先主线路，不可用时检测视频源提供的备选线路。 */
 export type LineAutoCandidate = {

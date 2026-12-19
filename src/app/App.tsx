@@ -32,6 +32,7 @@ import {
 } from "../shared/lan/types";
 import { useContentPreferences } from "../shared/model/contentPreferences";
 import { autoLineEnabled } from "../shared/network/autoLine";
+import { useProxyWifiAutoSwitch } from "../features/settings/proxyWifiAuto";
 import { readLanBgSync, writeLanBgSync } from "../shared/storage/storage";
 import {
   applyStandardLanSyncPayload,
@@ -1894,6 +1895,7 @@ function useDelayedUnmount(open: boolean): boolean {
 /* ============ 入口 ============ */
 const App = memo(function App() {
   useLocale();
+  useProxyWifiAutoSwitch();
   const { stack, push, pop } = useNavigationStack();
   const { setTab } = useNavigationActions();
   const { fs, setFs, clean, locked } = usePlaybackChrome();

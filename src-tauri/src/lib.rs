@@ -46,6 +46,8 @@ mod ohos_media;
 #[cfg(target_env = "ohos")]
 mod ohos_scan;
 #[cfg(target_env = "ohos")]
+mod ohos_wifi;
+#[cfg(target_env = "ohos")]
 mod ohos_window;
 mod playback_log;
 mod proxy;
@@ -406,6 +408,32 @@ async fn scan_qr_native() -> NativeQrScanResult {
             outcome: "unavailable".to_string(),
             value: None,
             detail: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WifiSsidResult {
+    pub(crate) outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ssid: Option<String>,
+}
+
+/// 读取当前连接的 WiFi SSID（HarmonyOS 经 `@kit.ConnectivityKit` 桥接，其余平台返回 `unavailable`）。
+/// `request_permission` 为 true 时允许拉起定位权限申请（仅用户主动操作时传 true）。
+#[tauri::command]
+async fn wifi_ssid(request_permission: bool) -> WifiSsidResult {
+    #[cfg(target_env = "ohos")]
+    {
+        ohos_wifi::current_ssid(request_permission).await
+    }
+    #[cfg(not(target_env = "ohos"))]
+    {
+        let _ = request_permission;
+        WifiSsidResult {
+            outcome: "unavailable".to_string(),
+            ssid: None,
         }
     }
 }
@@ -978,6 +1006,7 @@ pub fn run() {
             source::commands::browser_verify_bounds,
             trigger_haptic,
             scan_qr_native,
+            wifi_ssid,
             sync_native_media_session,
             clear_native_media_session,
             playback_log::playback_log_status,
@@ -1195,6 +1224,7 @@ fn register_ohos_bridge_plugins(app_handle: &tauri::AppHandle) {
     ohos_haptic::register(&ohos_app);
     ohos_media::register(&ohos_app, app_handle.clone());
     ohos_scan::register(&ohos_app);
+    ohos_wifi::register(&ohos_app);
     playback_log::register_ohos_share(&ohos_app);
     // 鸿蒙 MainPage.onBackPress 默认回退 true 会吞掉系统边缘返回手势；
     // 在此桥接至前端 `hg:ohos-back`，并按 `OHOS_BACK_INTERCEPT` 决定是否交回系统退后台。
