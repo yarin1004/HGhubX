@@ -14,6 +14,7 @@ import { InplaceSearch, useInplaceSearchShortcut } from "../search/InplaceSearch
 import { Empty, PosterGridSkeleton, ShelfSkeleton } from "../../shared/ui/ui";
 import { ErrorRecoveryActions } from "../../shared/ui/ErrorRecoveryActions";
 import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
+import { ProxyCategoryPill } from "../settings/ProxyCategoryPill";
 import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import { IAward, IBack, IChevR, IClock, IFilm, IFlame, ILayers, ISearch, ISpark, IStar, ITag, ITrophy, IUser } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
@@ -417,7 +418,10 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
             <h1 className="ios-page-title text-on shrink-0">{tr("nav.categories")}</h1>
             <span className="text-[13px] font-medium text-mut whitespace-nowrap">{tr("category.channels", totalChannels)}</span>
           </div>
-          {isMobile && <ActiveSourcePill className="ios-category-source-pill" />}
+          <div className="flex items-center gap-2 min-w-0 flex-wrap justify-end">
+            <ProxyCategoryPill active={active} />
+            {isMobile && <ActiveSourcePill className="ios-category-source-pill" />}
+          </div>
         </div>
       </div>
 

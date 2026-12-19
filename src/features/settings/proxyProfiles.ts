@@ -13,6 +13,44 @@ export const PROFILES_KEY = "hghubx_proxy_profiles";
 export const PROFILE_ACTIVE_KEY = "hghubx_proxy_profile_active";
 export const WIFI_RULE_KEY = "hghubx_proxy_wifi_rule";
 export const WIFI_RULE_CHANGED_EVENT = "hg:proxy-wifi-rule-changed";
+export const PROBES_KEY = "hghubx_proxy_probes";
+
+/** 单条配置最近一次测速结果，分类页胶囊与代理页共享。 */
+export type ProxyProfileProbe = { ok: boolean; ms: number };
+
+export function loadProfileProbes(): Record<string, ProxyProfileProbe> {
+  try {
+    const raw = localStorage.getItem(PROBES_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const probes: Record<string, ProxyProfileProbe> = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (value && typeof value === "object"
+        && typeof (value as ProxyProfileProbe).ok === "boolean"
+        && typeof (value as ProxyProfileProbe).ms === "number") {
+        probes[id] = value as ProxyProfileProbe;
+      }
+    }
+    return probes;
+  } catch {
+    return {};
+  }
+}
+
+export function storeProfileProbes(probes: Record<string, ProxyProfileProbe>) {
+  try {
+    localStorage.setItem(PROBES_KEY, JSON.stringify(probes));
+  } catch {
+    // 存储不可用时测速结果仅保留在内存。
+  }
+}
+
+export function storeProfileProbe(id: string, probe: ProxyProfileProbe): Record<string, ProxyProfileProbe> {
+  const probes = { ...loadProfileProbes(), [id]: probe };
+  storeProfileProbes(probes);
+  return probes;
+}
 
 export const newProfileId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
