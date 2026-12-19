@@ -34,6 +34,7 @@ import { useTabSwipe } from "../../shared/ui/hooks/useTabSwipe";
 import { registerOverlayBack } from "../../shared/lib/back";
 
 const TvQrSyncModal = lazy(() => import("../settings/TvQrSyncModal"));
+import { ProxyEntryButton } from "../settings/ProxyEntryButton";
 
 const FAVORITE_REFRESH_TOAST_TAG = "favorite-refresh";
 const SNAPSHOT_COALESCE_MS = 1000;
@@ -1811,6 +1812,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
             <h1 className="ios-page-title text-on shrink-0">{tr("nav.profile")}</h1>
             <ActiveSourcePill className="ios-profile-source-pill" />
             <div className="ios-profile-heading-actions">
+              <ProxyEntryButton />
               <Button onClick={() => setScanOpen(true)} aria-label={tr("account.scanQr")}
                 className="ios-icon-button">
                 <IScan size={17} strokeWidth={1.7} />
@@ -1831,9 +1833,10 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
                 </span>
               )}
             </div>
+            <ProxyEntryButton className="ml-auto" />
             {compactDesktop && !user && capabilities.account && (
               <Button onClick={() => setLoginOpen(true)}
-                className="ml-auto inline-flex items-center gap-0.5 h-9 pl-3.5 pr-2.5 rounded-full bg-primary text-on-primary text-[13px] font-semibold shrink-0 pressable">
+                className="inline-flex items-center gap-0.5 h-9 pl-3.5 pr-2.5 rounded-full bg-primary text-on-primary text-[13px] font-semibold shrink-0 pressable">
                 {tr("account.signIn2")}<IChevR size={14} />
               </Button>
             )}

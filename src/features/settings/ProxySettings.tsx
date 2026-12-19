@@ -12,6 +12,43 @@ const MODES: ProxyMode[] = ["system", "custom", "off"];
 const LABELS: Record<ProxyMode, MessageKey> = { system: N_("network.system"), custom: N_("common.custom"), off: N_("common.direct") };
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : typeof error === "string" ? error : fallback;
 
+type ProxyProfile = { id: string; name: string; url: string };
+type ProfileProbe = { ok: boolean; ms: number };
+const PROFILES_KEY = "hghubx_proxy_profiles";
+const PROFILE_ACTIVE_KEY = "hghubx_proxy_profile_active";
+const newProfileId = () => `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+function loadProfiles(): ProxyProfile[] {
+  try {
+    const raw = localStorage.getItem(PROFILES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is ProxyProfile =>
+      !!item && typeof item === "object"
+      && typeof (item as ProxyProfile).id === "string"
+      && typeof (item as ProxyProfile).name === "string"
+      && typeof (item as ProxyProfile).url === "string");
+  } catch {
+    return [];
+  }
+}
+
+function storeProfiles(profiles: ProxyProfile[], activeId: string) {
+  try {
+    localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+    localStorage.setItem(PROFILE_ACTIVE_KEY, activeId);
+  } catch {
+    // 存储不可用时仅保留内存状态，不阻断代理切换。
+  }
+}
+
+/** 列表只展示脱敏地址（协议/主机/端口），不显示账号密码。 */
+function maskedAddress(url: string): string {
+  if (!url) return "";
+  return parseProxyDraft(url).address;
+}
+
 function summary(state: ProxyState | null, failed: boolean): string {
   if (!state) return failed ? tr("network.failedToReadOpenToRetry") : tr("network.loading");
   if (state.mode === "off") return isMobile ? tr("network.directIgnoresSystemProxy") : tr("network.directIgnoresSystemProxyAndEnvironment");
@@ -40,8 +77,14 @@ export function ProxySettingsOverlay({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState<"" | "test" | "save">("");
+  const [busy, setBusy] = useState<"" | "test" | "save" | "switch" | "testAll" | "delete">("");
   const [probe, setProbe] = useState<ProxyProbe | null>(null);
+  const [profiles, setProfiles] = useState<ProxyProfile[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const [editingId, setEditingId] = useState("");
+  const [profileName, setProfileName] = useState("");
+  const [profileProbes, setProfileProbes] = useState<Record<string, ProfileProbe>>({});
+  const [testAllProgress, setTestAllProgress] = useState<{ done: number; total: number } | null>(null);
   const request = useRef(0);
   const probeGeneration = useRef(0);
   const pending = useRef(false);
@@ -54,7 +97,23 @@ export function ProxySettingsOverlay({
     try {
       const next = await api.proxyState();
       if (generation !== request.current) return;
-      const parsed = parseProxyDraft(next.url || "");
+      let stored = loadProfiles();
+      if (stored.length === 0) {
+        stored = [{ id: newProfileId(), name: tr("network.proxyProfileDefault"), url: next.url || "" }];
+        storeProfiles(stored, stored[0].id);
+      }
+      let active = "";
+      try { active = localStorage.getItem(PROFILE_ACTIVE_KEY) || ""; } catch { active = ""; }
+      if (!stored.some(profile => profile.id === active)) {
+        active = (stored.find(profile => profile.url && profile.url === next.url) || stored[0]).id;
+      }
+      const editing = stored.find(profile => profile.id === active) || stored[0];
+      const parsed = parseProxyDraft(editing.url || next.url || "");
+      setProfiles(stored);
+      setActiveId(active);
+      setEditingId(editing.id);
+      setProfileName(editing.name);
+      setProfileProbes({});
       setMode(next.mode);
       setUrl(parsed.address);
       setUsername(parsed.username);
@@ -93,6 +152,102 @@ export function ProxySettingsOverlay({
     onClose();
   };
   const change = () => { probeGeneration.current++; setProbe(null); setError(""); };
+  const selectProfile = (profile: ProxyProfile, force = false) => {
+    if (pending.current && !force) return;
+    const parsed = parseProxyDraft(profile.url);
+    setEditingId(profile.id);
+    setProfileName(profile.name);
+    setUrl(parsed.address);
+    setUsername(parsed.username);
+    setPassword(parsed.password);
+    setVisible(false);
+    setPasswordVisible(false);
+    change();
+  };
+  const addProfile = () => {
+    if (pending.current || !ready) return;
+    const profile: ProxyProfile = { id: newProfileId(), name: tr("network.proxyProfileNew"), url: "" };
+    const nextProfiles = [...profiles, profile];
+    setProfiles(nextProfiles);
+    storeProfiles(nextProfiles, activeId);
+    selectProfile(profile);
+  };
+  const switchProfile = async (profile: ProxyProfile) => {
+    if (pending.current || !ready || profile.id === activeId) return;
+    if (!profile.url) { selectProfile(profile); return; }
+    pending.current = true;
+    setBusy("switch");
+    setError("");
+    try {
+      const next = await api.proxySet("custom", profile.url);
+      setActiveId(profile.id);
+      storeProfiles(profiles, profile.id);
+      selectProfile(profile, true);
+      onSaved?.(next);
+      window.dispatchEvent(new Event("hg:proxy-changed"));
+      toast(tr("network.proxyProfileSwitched", profile.name || tr("network.proxyProfileUnnamed")), "ok");
+    } catch (failure) {
+      setError(message(failure, tr("network.switchFailed")));
+    } finally {
+      pending.current = false;
+      setBusy("");
+    }
+  };
+  const deleteProfile = async () => {
+    if (pending.current || !ready || profiles.length <= 1) return;
+    const remaining = profiles.filter(profile => profile.id !== editingId);
+    if (remaining.length === profiles.length) return;
+    const wasActive = editingId === activeId;
+    const fallback = remaining[0];
+    pending.current = true;
+    setBusy("delete");
+    setError("");
+    try {
+      if (wasActive && fallback.url) {
+        const next = await api.proxySet("custom", fallback.url);
+        onSaved?.(next);
+        window.dispatchEvent(new Event("hg:proxy-changed"));
+      }
+      const nextActive = wasActive ? fallback.id : activeId;
+      setProfiles(remaining);
+      setActiveId(nextActive);
+      storeProfiles(remaining, nextActive);
+      selectProfile(wasActive ? fallback : (remaining.find(profile => profile.id === nextActive) || fallback), true);
+    } catch (failure) {
+      setError(message(failure, tr("network.switchFailed")));
+    } finally {
+      pending.current = false;
+      setBusy("");
+    }
+  };
+  const testAllProfiles = async () => {
+    if (pending.current || !ready || profiles.length === 0) return;
+    pending.current = true;
+    setBusy("testAll");
+    setError("");
+    setProfileProbes({});
+    setTestAllProgress({ done: 0, total: profiles.length });
+    try {
+      for (let index = 0; index < profiles.length; index++) {
+        const profile = profiles[index];
+        let result: ProfileProbe = { ok: false, ms: 0 };
+        if (profile.url) {
+          try {
+            const probeResult = await api.proxyTest("custom", profile.url);
+            result = { ok: probeResult.ok, ms: probeResult.ms };
+          } catch {
+            result = { ok: false, ms: 0 };
+          }
+        }
+        setProfileProbes(previous => ({ ...previous, [profile.id]: result }));
+        setTestAllProgress({ done: index + 1, total: profiles.length });
+      }
+    } finally {
+      pending.current = false;
+      setBusy("");
+      setTestAllProgress(null);
+    }
+  };
   const run = async (action: "test" | "save") => {
     if (pending.current || !ready) return;
     let targetUrl = "";
@@ -116,6 +271,14 @@ export function ProxySettingsOverlay({
         else setError(tr("network.lineUpdatedPleaseReTestThe"));
       } else {
         const next = await api.proxySet(mode, targetUrl);
+        if (mode === "custom" && editingId) {
+          const name = profileName.trim() || tr("network.proxyProfileUnnamed");
+          const nextProfiles = profiles.map(profile =>
+            profile.id === editingId ? { ...profile, name, url: targetUrl } : profile);
+          setProfiles(nextProfiles);
+          setActiveId(editingId);
+          storeProfiles(nextProfiles, editingId);
+        }
         const parsed = parseProxyDraft(next.url || "");
         setMode(next.mode);
         setUrl(parsed.address);
@@ -162,6 +325,56 @@ export function ProxySettingsOverlay({
         const hintId = `proxy-address-hint${error ? " proxy-form-error" : ""}`;
         return (
           <div className="space-y-3">
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[14px] text-on">{tr("network.proxyProfiles")}</span>
+                <Button disabled={disabled} onClick={() => { void testAllProfiles(); }}
+                  className={`${isMobile ? "min-h-12" : "min-h-10"} px-3 text-primary`}>
+                  {busy === "testAll" && testAllProgress
+                    ? tr("network.proxyProfileTestingProgress", testAllProgress.done, testAllProgress.total)
+                    : tr("network.proxyProfileTestAll")}
+                </Button>
+              </div>
+              <div className="space-y-2">
+                {profiles.map(profile => {
+                  const profileProbe = profileProbes[profile.id];
+                  const isActive = profile.id === activeId;
+                  return (
+                    <div key={profile.id}
+                      className={`flex items-center gap-2 px-3.5 py-2.5 rounded-2xl ${profile.id === editingId ? "bg-s3/70" : "hover:bg-[var(--p-hover)]"}`}>
+                      <Button disabled={disabled} onClick={() => selectProfile(profile)}
+                        aria-pressed={profile.id === editingId}
+                        className={`flex-1 min-w-0 text-left ${isMobile ? "min-h-12" : "min-h-10"}`}>
+                        <span className="block text-[14px] text-on truncate">{profile.name || tr("network.proxyProfileUnnamed")}</span>
+                        <span className="block text-[12px] text-mut truncate">{maskedAddress(profile.url)}</span>
+                      </Button>
+                      {profileProbe && (
+                        <span className={`text-[12px] tabular-nums shrink-0 ${profileProbe.ok ? "text-mint" : "text-danger"}`}>
+                          {profileProbe.ok ? tr("network.availableMs", profileProbe.ms) : tr("network.proxyProfileTestFailed")}
+                        </span>
+                      )}
+                      {isActive
+                        ? <span className="text-[12px] text-mint shrink-0 px-2">{tr("network.proxyProfileInUse")}</span>
+                        : <Button disabled={disabled} onClick={() => { void switchProfile(profile); }}
+                            className={`${isMobile ? "min-h-12" : "min-h-10"} px-3 text-primary shrink-0`}>
+                            {tr("network.proxyProfileSwitch")}
+                          </Button>}
+                    </div>
+                  );
+                })}
+              </div>
+              <Button disabled={disabled} onClick={addProfile}
+                className={`w-full ${isMobile ? "min-h-12" : "min-h-10"} px-3 mt-2 text-primary`}>
+                {`+ ${tr("network.proxyProfileAdd")}`}
+              </Button>
+            </div>
+            <div>
+              <label htmlFor="proxy-profile-name" className="block text-[14px] text-on mb-2">{tr("network.proxyProfileName")}</label>
+              <Input id="proxy-profile-name" aria-label={tr("network.proxyProfileName")} type="text" value={profileName}
+                disabled={disabled} autoComplete="off" spellCheck={false}
+                className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+                onChange={event => { setProfileName(event.target.value); change(); }} />
+            </div>
             <div>
               <label htmlFor="proxy-address" className="block text-[14px] text-on mb-2">{tr("network.proxyUrl")}</label>
               <div className="relative">
@@ -223,6 +436,12 @@ export function ProxySettingsOverlay({
             <p id="proxy-address-hint" className="text-[12px] text-mut leading-relaxed">
               {isMobile ? tr("network.supportsHttpHttpsAndSocksOn") : tr("settings.proxyDesktopHint")}
             </p>
+            {profiles.length > 1 && (
+              <Button variant="danger" disabled={disabled} onClick={() => { void deleteProfile(); }}
+                className={`${isMobile ? "min-h-12" : "min-h-10"} px-3`}>
+                {tr("network.proxyProfileDelete")}
+              </Button>
+            )}
           </div>
         );
       })()}
