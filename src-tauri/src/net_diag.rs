@@ -420,43 +420,40 @@ pub async fn test_proxy(mode: &str, url: &str) -> Value {
     if origin.is_empty() {
         return json!({"ok": false, "ms": 0, "error": "error.proxyTestNoSource"});
     }
+    // Proxy speed/health is measured against a public connectivity
+    // endpoint, never the source origin: a dead source must not make
+    // every proxy look down. The source is probed separately only to
+    // drive the "source abnormal" pill.
     let started = Instant::now();
-    let result = tokio::time::timeout(
-        Duration::from_secs(8),
-        probe_proxy_origin(&origin, &config, network_policy::strict_security()),
-    )
-    .await;
-    let mut value = match result {
-        Ok(Ok(value)) => value,
-        Ok(Err(error)) => json!({"ok": false, "error": error}),
-        Err(_) => json!({"ok": false, "error": "error.proxyTestTimeout8s"}),
-    };
-    let source_ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
-    value["source_ok"] = json!(source_ok);
-    if !source_ok {
-        // Distinguish a dead source origin from a dead proxy: probe a
-        // public connectivity endpoint through the same proxy. If that
-        // works, the proxy is fine and only the source is abnormal, so
-        // report ok=true with source_ok=false (UI marks the source pill,
-        // health checks do not blame the proxy).
-        let fallback = tokio::time::timeout(
+    let mut value = json!({"ok": false, "error": "error.proxyTestTimeout8s"});
+    for endpoint in [
+        "https://www.cloudflare.com",
+        "https://www.gstatic.com",
+        "https://www.microsoft.com",
+    ] {
+        let public = tokio::time::timeout(
             Duration::from_secs(8),
-            probe_proxy_origin(
-                "https://www.gstatic.com",
-                &config,
-                network_policy::strict_security(),
-            ),
+            probe_proxy_origin(endpoint, &config, network_policy::strict_security()),
         )
         .await;
-        if let Ok(Ok(fb)) = fallback {
-            if fb.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-                value["ok"] = json!(true);
-                value["source_ok"] = json!(false);
-                if let Some(obj) = value.as_object_mut() {
-                    obj.remove("error");
-                }
-            }
+        value = match public {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => json!({"ok": false, "error": error}),
+            Err(_) => json!({"ok": false, "error": "error.proxyTestTimeout8s"}),
+        };
+        if value.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            break;
         }
+    }
+    let proxy_ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    if proxy_ok {
+        let source = tokio::time::timeout(
+            Duration::from_secs(8),
+            probe_proxy_origin(&origin, &config, network_policy::strict_security()),
+        )
+        .await;
+        let source_ok = matches!(&source, Ok(Ok(v)) if v.get("ok").and_then(Value::as_bool).unwrap_or(false));
+        value["source_ok"] = json!(source_ok);
     }
     value["ms"] = json!(started.elapsed().as_millis() as u64);
     value
