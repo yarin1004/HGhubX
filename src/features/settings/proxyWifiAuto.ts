@@ -7,43 +7,93 @@ import {
   loadProfiles,
   loadWifiRule,
   storeProfiles,
+  WIFI_OFF_DIRECT_ID,
   WIFI_RULE_CHANGED_EVENT,
+  type ProxyProfile,
 } from "./proxyProfiles";
 
 /**
- * WiFi 自动切换代理引擎：APP 启动、网络变化与定时轮询时检测当前 SSID，
- * 命中规则 SSID 切 on 配置，否则切 off 配置。仅在自定义模式下生效；
- * 读不到 SSID（无权限/平台不支持）时不做任何切换，避免误切。
- * 日志不记录 SSID 明文。
+ * WiFi 自动切换代理引擎：APP 启动、网络变化与定时轮询时检测当前 SSID。
+ * 连上指定 SSID 自动切 on 配置；离开指定 SSID 时，若规则记住了选择
+ * （offRemembered）自动切 off 目标，否则派发离开事件由 App 层弹窗手动选。
+ * 仅在自定义模式下切换/弹窗；读不到 SSID（无权限/平台不支持）时不做任何
+ * 动作，避免误切。日志不记录 SSID 明文（弹窗标题展示给用户本人除外）。
  */
+
+export const WIFI_LEFT_EVENT = "hg:proxy-wifi-left";
+export type ProxyWifiLeftDetail = { ssid: string; onProfileId: string };
 
 const POLL_MS = 15_000;
 let checking = false;
+/** 上次检测是否命中指定 SSID；null 表示本会话尚未成功检测。 */
+let lastMatched: boolean | null = null;
+/** 本次离开是否已弹窗；重新连上指定 SSID 后复位，防轮询重复弹窗。 */
+let promptedForLeave = false;
+
+async function switchToProfile(target: ProxyProfile): Promise<void> {
+  await api.proxySet("custom", target.url);
+  storeProfiles(loadProfiles(), target.id);
+  window.dispatchEvent(new Event("hg:proxy-changed"));
+  showToast(
+    tr("network.proxyWifiAutoSwitched", target.name || tr("network.proxyProfileUnnamed")),
+    "ok",
+  );
+}
 
 export async function checkProxyWifiRule(): Promise<void> {
   if (!isHarmony || checking) return;
   const rule = loadWifiRule();
-  if (!rule.enabled || !rule.ssid.trim()) return;
+  if (!rule.enabled || !rule.ssid.trim()) {
+    lastMatched = null;
+    promptedForLeave = false;
+    return;
+  }
   checking = true;
   try {
-    const state = await api.proxyState();
-    if (state.mode !== "custom") return;
     const wifi = await api.wifiSsid(false);
     if (wifi.outcome !== "ok" && wifi.outcome !== "not_connected") return;
     const matched = wifi.outcome === "ok" && (wifi.ssid || "").trim() === rule.ssid.trim();
-    const targetId = matched ? rule.onProfileId : rule.offProfileId;
-    if (!targetId) return;
+    const wasMatched = lastMatched;
+    lastMatched = matched;
+    if (matched) promptedForLeave = false;
+
+    const state = await api.proxyState();
+    if (state.mode !== "custom") return;
     const profiles = loadProfiles();
-    const target = profiles.find(profile => profile.id === targetId);
-    if (!target || !target.url) return;
-    if (loadActiveProfileId() === target.id && state.url === target.url) return;
-    await api.proxySet("custom", target.url);
-    storeProfiles(profiles, target.id);
-    window.dispatchEvent(new Event("hg:proxy-changed"));
-    showToast(
-      tr("network.proxyWifiAutoSwitched", target.name || tr("network.proxyProfileUnnamed")),
-      "ok",
-    );
+
+    if (matched) {
+      const target = profiles.find(profile => profile.id === rule.onProfileId);
+      if (!target || !target.url) return;
+      if (loadActiveProfileId() === target.id && state.url === target.url) return;
+      await switchToProfile(target);
+      return;
+    }
+
+    // 未命中指定 SSID。
+    if (rule.offRemembered && rule.offProfileId) {
+      if (rule.offProfileId === WIFI_OFF_DIRECT_ID) {
+        await api.proxySet("off", "");
+        window.dispatchEvent(new Event("hg:proxy-changed"));
+        showToast(tr("network.proxyWifiAutoSwitched", tr("common.direct")), "ok");
+        return;
+      }
+      const target = profiles.find(profile => profile.id === rule.offProfileId);
+      if (!target || !target.url) return;
+      if (loadActiveProfileId() === target.id && state.url === target.url) return;
+      await switchToProfile(target);
+      return;
+    }
+
+    // 手动选模式：仅当刚离开（命中→未命中）或本会话首次检测就已离开且
+    // 当前生效的正是 on 配置时弹窗；同一次离开只弹一次。
+    if (promptedForLeave) return;
+    if (wasMatched === false) return;
+    const onProfile = profiles.find(profile => profile.id === rule.onProfileId);
+    if (!onProfile || !onProfile.url) return;
+    if (loadActiveProfileId() !== onProfile.id || state.url !== onProfile.url) return;
+    promptedForLeave = true;
+    const detail: ProxyWifiLeftDetail = { ssid: rule.ssid.trim(), onProfileId: onProfile.id };
+    window.dispatchEvent(new CustomEvent<ProxyWifiLeftDetail>(WIFI_LEFT_EVENT, { detail }));
   } catch {
     // 检测/切换失败静默等待下次轮询，不打扰用户。
   } finally {

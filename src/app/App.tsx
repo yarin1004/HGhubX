@@ -32,7 +32,7 @@ import {
 } from "../shared/lan/types";
 import { useContentPreferences } from "../shared/model/contentPreferences";
 import { autoLineEnabled } from "../shared/network/autoLine";
-import { useProxyWifiAutoSwitch } from "../features/settings/proxyWifiAuto";
+import { ProxyWifiLeavePrompt } from "../features/settings/ProxyWifiLeavePrompt";
 import { readLanBgSync, writeLanBgSync } from "../shared/storage/storage";
 import {
   applyStandardLanSyncPayload,
@@ -1895,7 +1895,6 @@ function useDelayedUnmount(open: boolean): boolean {
 /* ============ 入口 ============ */
 const App = memo(function App() {
   useLocale();
-  useProxyWifiAutoSwitch();
   const { stack, push, pop } = useNavigationStack();
   const { setTab } = useNavigationActions();
   const { fs, setFs, clean, locked } = usePlaybackChrome();
@@ -2202,6 +2201,7 @@ const App = memo(function App() {
       {isMobile
         ? <MobileShell sourceOverlayOpen={rootOverlayOpen} updatePromptSuppressed={updatePromptSuppressed} onOpenSourceSwitcher={sourceSwitchAvailable ? openSourceSwitcher : undefined} />
         : <DesktopShell sourceOverlayOpen={rootOverlayOpen} updatePromptSuppressed={updatePromptSuppressed} langBarSuppressed={langBarSuppressed} onOpenSourceSwitcher={sourceSwitchAvailable ? openSourceSwitcher : undefined} />}
+      <ProxyWifiLeavePrompt />
       {capabilities.account && <LoginModalHost />}
       {sourceSwitchAvailable && (sourceSwitcherVisited || sourceSwitcherOpen) && (
         <Suspense fallback={sourceSwitcherOpen ? <OverlayLoading label={tr("common.switchSource")} /> : null}>

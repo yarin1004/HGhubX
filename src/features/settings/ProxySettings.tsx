@@ -16,6 +16,7 @@ import {
   storeProfileProbe,
   storeProfiles,
   storeWifiRule,
+  WIFI_OFF_DIRECT_ID,
   type ProxyProfile,
   type ProxyWifiRule,
 } from "./proxyProfiles";
@@ -172,10 +173,6 @@ export function ProxySettingsOverlay({
         if (!profiles.some(profile => profile.id === next.onProfileId)) {
           next.onProfileId = activeId || profiles[0]?.id || "";
         }
-        if (!profiles.some(profile => profile.id === next.offProfileId)) {
-          next.offProfileId = profiles.find(profile => profile.id !== next.onProfileId)?.id
-            || next.onProfileId;
-        }
       }
       storeWifiRule(next);
       return next;
@@ -192,15 +189,17 @@ export function ProxySettingsOverlay({
     const onProfileId = profiles.some(profile => profile.id === wifiRule.onProfileId)
       ? wifiRule.onProfileId
       : (activeId || profiles[0]?.id || "");
-    const offProfileId = profiles.some(profile => profile.id === wifiRule.offProfileId)
+    const offProfileId = wifiRule.offRemembered
+      && (wifiRule.offProfileId === WIFI_OFF_DIRECT_ID
+        || profiles.some(profile => profile.id === wifiRule.offProfileId))
       ? wifiRule.offProfileId
-      : (profiles.find(profile => profile.id !== onProfileId)?.id || onProfileId);
+      : "";
     setWifiDraft({ ssid: wifiRule.ssid, onProfileId, offProfileId });
     setWifiSheetOpen(true);
     void refreshCurrentWifi(false);
   };
   const saveWifiRule = () => {
-    const next: ProxyWifiRule = { ...wifiRule, ...wifiDraft, ssid: wifiDraft.ssid.trim() };
+    const next: ProxyWifiRule = { ...wifiRule, ...wifiDraft, ssid: wifiDraft.ssid.trim(), offRemembered: wifiDraft.offProfileId !== "" };
     setWifiRule(next);
     storeWifiRule(next);
     setWifiSheetOpen(false);
@@ -268,6 +267,7 @@ export function ProxySettingsOverlay({
         updateWifiRule({
           onProfileId: wifiRule.onProfileId === editingId ? "" : wifiRule.onProfileId,
           offProfileId: wifiRule.offProfileId === editingId ? "" : wifiRule.offProfileId,
+          offRemembered: wifiRule.offProfileId === editingId ? false : wifiRule.offRemembered,
         });
       }
       setProfiles(remaining);
@@ -414,7 +414,11 @@ export function ProxySettingsOverlay({
                       : wifiRule.ssid.trim()
                         ? tr("network.proxyWifiSummary", wifiRule.ssid.trim(),
                             profiles.find(profile => profile.id === wifiRule.onProfileId)?.name || tr("network.proxyProfileUnnamed"),
-                            profiles.find(profile => profile.id === wifiRule.offProfileId)?.name || tr("network.proxyProfileUnnamed"))
+                            wifiRule.offRemembered
+                              ? wifiRule.offProfileId === WIFI_OFF_DIRECT_ID
+                                ? tr("common.direct")
+                                : profiles.find(profile => profile.id === wifiRule.offProfileId)?.name || tr("network.proxyProfileUnnamed")
+                              : tr("network.proxyWifiAskEachTime"))
                         : tr("network.proxyWifiSsid")}
                   </span>
                 </Button>
@@ -623,10 +627,13 @@ export function ProxySettingsOverlay({
             disabled={disabled}
             className={`ios-input w-full ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
             onChange={event => setWifiDraft(previous => ({ ...previous, offProfileId: event.target.value }))}>
+            <option value="">{tr("network.proxyWifiAskEachTime")}</option>
             {profiles.map(profile => (
               <option key={profile.id} value={profile.id}>{profile.name || tr("network.proxyProfileUnnamed")}</option>
             ))}
+            <option value={WIFI_OFF_DIRECT_ID}>{tr("common.direct")}</option>
           </select>
+          <p className="text-[12px] text-mut mt-2">{tr("network.proxyWifiOffHint")}</p>
         </div>
         <p role="status" className="text-[12px] text-mut">
           {currentWifi === null

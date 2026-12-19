@@ -6,8 +6,17 @@ export type ProxyWifiRule = {
   enabled: boolean;
   ssid: string;
   onProfileId: string;
+  /** 离开指定 WiFi 后的目标：配置 id，或 WIFI_OFF_DIRECT_ID 表示直连。 */
   offProfileId: string;
+  /**
+   * true：离开时自动切 offProfileId（弹窗勾选「记住我的选择」或三级菜单选定）；
+   * false/缺省：离开时弹窗手动选。旧规则无此字段，按手动选处理。
+   */
+  offRemembered?: boolean;
 };
+
+/** offProfileId 的直连哨兵值（配置 id 以 p 开头，不会冲突）。 */
+export const WIFI_OFF_DIRECT_ID = "__direct__";
 
 export const PROFILES_KEY = "hghubx_proxy_profiles";
 export const PROFILE_ACTIVE_KEY = "hghubx_proxy_profile_active";
@@ -88,7 +97,7 @@ export function storeProfiles(profiles: ProxyProfile[], activeId: string) {
 }
 
 export function loadWifiRule(): ProxyWifiRule {
-  const fallback: ProxyWifiRule = { enabled: false, ssid: "", onProfileId: "", offProfileId: "" };
+  const fallback: ProxyWifiRule = { enabled: false, ssid: "", onProfileId: "", offProfileId: "", offRemembered: false };
   try {
     const raw = localStorage.getItem(WIFI_RULE_KEY);
     if (!raw) return fallback;
@@ -100,6 +109,7 @@ export function loadWifiRule(): ProxyWifiRule {
       ssid: typeof rule.ssid === "string" ? rule.ssid : "",
       onProfileId: typeof rule.onProfileId === "string" ? rule.onProfileId : "",
       offProfileId: typeof rule.offProfileId === "string" ? rule.offProfileId : "",
+      offRemembered: rule.offRemembered === true,
     };
   } catch {
     return fallback;
