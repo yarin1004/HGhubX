@@ -33,6 +33,7 @@ import {
 import { useContentPreferences } from "../shared/model/contentPreferences";
 import { autoLineEnabled } from "../shared/network/autoLine";
 import { ProxyWifiLeavePrompt } from "../features/settings/ProxyWifiLeavePrompt";
+import { ProxyHealthPrompt } from "../features/settings/ProxyHealthPrompt";
 import { readLanBgSync, writeLanBgSync } from "../shared/storage/storage";
 import {
   applyStandardLanSyncPayload,
@@ -2202,6 +2203,7 @@ const App = memo(function App() {
         ? <MobileShell sourceOverlayOpen={rootOverlayOpen} updatePromptSuppressed={updatePromptSuppressed} onOpenSourceSwitcher={sourceSwitchAvailable ? openSourceSwitcher : undefined} />
         : <DesktopShell sourceOverlayOpen={rootOverlayOpen} updatePromptSuppressed={updatePromptSuppressed} langBarSuppressed={langBarSuppressed} onOpenSourceSwitcher={sourceSwitchAvailable ? openSourceSwitcher : undefined} />}
       <ProxyWifiLeavePrompt />
+      <ProxyHealthPrompt />
       {capabilities.account && <LoginModalHost />}
       {sourceSwitchAvailable && (sourceSwitcherVisited || sourceSwitcherOpen) && (
         <Suspense fallback={sourceSwitcherOpen ? <OverlayLoading label={tr("common.switchSource")} /> : null}>

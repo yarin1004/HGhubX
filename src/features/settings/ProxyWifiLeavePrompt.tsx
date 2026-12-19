@@ -21,6 +21,9 @@ import {
   type ProxyWifiLeftDetail,
 } from "./proxyWifiAuto";
 import SourceCheckbox from "./SourceCheckbox";
+import { claimProxyPrompt, releaseProxyPrompt } from "./proxyPromptGate";
+
+const LEAVE_PROMPT_OWNER = "proxy-wifi-leave";
 
 /**
  * App 层全局弹窗：离开指定 WiFi 且规则未记住选择时弹出，手动选代理。
@@ -46,6 +49,7 @@ export function ProxyWifiLeavePrompt() {
     const onLeft = (event: Event) => {
       const next = (event as CustomEvent<ProxyWifiLeftDetail>).detail;
       if (!next) return;
+      claimProxyPrompt(LEAVE_PROMPT_OWNER, true); // 离开弹窗优先，抢占不通弹窗。
       setProfiles(loadProfiles());
       setProbes(loadProfileProbes());
       setRemember(false);
@@ -83,6 +87,7 @@ export function ProxyWifiLeavePrompt() {
           "ok",
         );
       }
+      releaseProxyPrompt(LEAVE_PROMPT_OWNER);
       setDetail(null);
       window.dispatchEvent(new Event("hg:proxy-changed"));
     } catch {
@@ -95,6 +100,7 @@ export function ProxyWifiLeavePrompt() {
   const keepCurrent = () => {
     if (busy) return;
     rememberChoice(detail.onProfileId);
+    releaseProxyPrompt(LEAVE_PROMPT_OWNER);
     setDetail(null);
   };
 

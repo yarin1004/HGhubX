@@ -23,6 +23,26 @@ export const PROFILE_ACTIVE_KEY = "hghubx_proxy_profile_active";
 export const WIFI_RULE_KEY = "hghubx_proxy_wifi_rule";
 export const WIFI_RULE_CHANGED_EVENT = "hg:proxy-wifi-rule-changed";
 export const PROBES_KEY = "hghubx_proxy_probes";
+export const FAIL_PROMPT_KEY = "hghubx_proxy_fail_prompt";
+export const FAIL_PROMPT_CHANGED_EVENT = "hg:proxy-fail-prompt-changed";
+
+/** 「代理不通时提醒切换」开关，默认开启。 */
+export function loadFailPromptEnabled(): boolean {
+  try {
+    return localStorage.getItem(FAIL_PROMPT_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function storeFailPromptEnabled(enabled: boolean) {
+  try {
+    localStorage.setItem(FAIL_PROMPT_KEY, enabled ? "1" : "0");
+  } catch {
+    // 存储不可用时仅本会话生效，由调用方状态持有。
+  }
+  window.dispatchEvent(new Event(FAIL_PROMPT_CHANGED_EVENT));
+}
 
 /** 单条配置最近一次测速结果，分类页胶囊与代理页共享。 */
 export type ProxyProfileProbe = { ok: boolean; ms: number };

@@ -9,10 +9,12 @@ import { tr, trDynamic, N_, type MessageKey } from "../../shared/i18n";
 import { composeProxyFields, parseProxyDraft, type ProxyProtocol } from "./proxyUrl";
 import {
   loadActiveProfileId,
+  loadFailPromptEnabled,
   loadProfileProbes,
   loadProfiles,
   loadWifiRule,
   newProfileId,
+  storeFailPromptEnabled,
   storeProfileProbe,
   storeProfiles,
   storeWifiRule,
@@ -79,6 +81,7 @@ export function ProxySettingsOverlay({
   );
   const [currentWifi, setCurrentWifi] = useState<WifiSsidResult | null>(null);
   const [wifiBusy, setWifiBusy] = useState(false);
+  const [failPromptEnabled, setFailPromptEnabled] = useState(() => loadFailPromptEnabled());
   const [testAllProgress, setTestAllProgress] = useState<{ done: number; total: number } | null>(null);
   const request = useRef(0);
   const probeGeneration = useRef(0);
@@ -116,6 +119,7 @@ export function ProxySettingsOverlay({
       setPassword(parsed.password);
             setPasswordVisible(false);
       setWifiRule(loadWifiRule());
+      setFailPromptEnabled(loadFailPromptEnabled());
       setReady(true);
       void refreshCurrentWifi(false);
     } catch (failure) {
@@ -425,6 +429,17 @@ export function ProxySettingsOverlay({
                 <Toggle on={wifiRule.enabled} disabled={disabled || !isHarmony}
                   label={tr("network.proxyWifiAutoSwitch")}
                   onChange={enabled => updateWifiRule({ enabled })} />
+              </div>
+            </div>
+            <div className="rounded-2xl bg-s3/50 px-3.5 py-3">
+              <div className="flex items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <span className="block text-[14px] text-on">{tr("network.proxyFailPrompt")}</span>
+                  <span className="block text-[12px] text-mut truncate">{tr("network.proxyFailPromptHint")}</span>
+                </div>
+                <Toggle on={failPromptEnabled} disabled={disabled}
+                  label={tr("network.proxyFailPrompt")}
+                  onChange={enabled => { setFailPromptEnabled(enabled); storeFailPromptEnabled(enabled); }} />
               </div>
             </div>
             <div>
