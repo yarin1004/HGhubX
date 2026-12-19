@@ -2,12 +2,24 @@ import { N_, type MessageKey } from "../../shared/i18n";
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
+export type ProxyProtocol = "http" | "https" | "socks5";
+
 export type ProxyDraftFields = {
   address: string;
+  protocol: ProxyProtocol;
+  host: string;
+  port: string;
   username: string;
   password: string;
   hasAuth: boolean;
 };
+
+function normalizeProtocol(scheme: string): ProxyProtocol {
+  const lower = scheme.toLowerCase().replace(/:$/, "");
+  if (lower === "https") return "https";
+  if (lower.startsWith("socks")) return "socks5";
+  return "http";
+}
 
 export type ComposedProxyDraft =
   | { ok: true; url: string }
@@ -29,7 +41,7 @@ function safeDecode(value: string): string {
 export function parseProxyDraft(raw: string): ProxyDraftFields {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { address: "", username: "", password: "", hasAuth: false };
+    return { address: "", protocol: "http", host: "", port: "", username: "", password: "", hasAuth: false };
   }
   const hasExplicitScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
   const candidate = hasExplicitScheme ? trimmed : `http://${trimmed}`;
@@ -38,7 +50,7 @@ export function parseProxyDraft(raw: string): ProxyDraftFields {
     const hasAuth = parsed.username.length > 0 || parsed.password.length > 0;
     const cleanPath = parsed.pathname === "" || parsed.pathname === "/";
     if (!parsed.host || !cleanPath || parsed.search || parsed.hash) {
-      return { address: trimmed, username: "", password: "", hasAuth };
+      return { address: trimmed, protocol: normalizeProtocol(parsed.protocol), host: parsed.hostname.includes(":") ? `[${parsed.hostname}]` : parsed.hostname, port: parsed.port, username: "", password: "", hasAuth };
     }
     const cleanAddress = hasExplicitScheme
       ? `${parsed.protocol}//${parsed.host}`
@@ -47,12 +59,15 @@ export function parseProxyDraft(raw: string): ProxyDraftFields {
         : trimmed;
     return {
       address: cleanAddress,
+      protocol: normalizeProtocol(parsed.protocol),
+      host: parsed.hostname.includes(":") ? `[${parsed.hostname}]` : parsed.hostname,
+      port: parsed.port,
       username: safeDecode(parsed.username),
       password: safeDecode(parsed.password),
       hasAuth,
     };
   } catch {
-    return { address: trimmed, username: "", password: "", hasAuth: false };
+    return { address: trimmed, protocol: "http", host: trimmed, port: "", username: "", password: "", hasAuth: false };
   }
 }
 
@@ -119,4 +134,34 @@ export function composeProxyDraft(
       ? `${encodedUser}:${encodeURIComponent(password)}@`
       : `${encodedUser}@`;
   return { ok: true, url: `${scheme}://${authPrefix}${hostPart}${tail}` };
+}
+
+/**
+ * Combine split protocol/host/port fields plus optional credentials into a
+ * canonical proxy URL. An empty port is omitted so the backend applies its
+ * own default, matching previously saved URLs without an explicit port.
+ */
+export function composeProxyFields(
+  protocol: ProxyProtocol,
+  host: string,
+  port: string,
+  username: string,
+  password: string,
+): ComposedProxyDraft {
+  const trimmedHost = host.trim();
+  const trimmedPort = port.trim();
+  if (!trimmedHost) {
+    return { ok: false, errorKey: N_("network.pleaseEnterAProxyUrl") };
+  }
+  if (CONTROL_CHAR_RE.test(trimmedHost) || /[\s/@?#]/.test(trimmedHost) || trimmedHost.includes("://")) {
+    return { ok: false, errorKey: N_("error.proxyAddressControlChar") };
+  }
+  if (trimmedPort) {
+    const portNumber = Number(trimmedPort);
+    if (!/^\d+$/.test(trimmedPort) || portNumber < 1 || portNumber > 65535) {
+      return { ok: false, errorKey: N_("error.proxyPortRangeInvalid") };
+    }
+  }
+  const authority = trimmedPort ? `${trimmedHost}:${trimmedPort}` : trimmedHost;
+  return composeProxyDraft(`${protocol}://${authority}`, username, password);
 }

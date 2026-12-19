@@ -6,9 +6,11 @@ import { IChevR, IEye, IEyeOff, ILink } from "../../shared/ui/icons";
 import { Button, Input, SegmentedControl } from "../../shared/ui/ios/controls";
 import { DialogHeader, Modal, Sheet } from "../../shared/ui/ui";
 import { tr, trDynamic, N_, type MessageKey } from "../../shared/i18n";
-import { composeProxyDraft, parseProxyDraft } from "./proxyUrl";
+import { composeProxyFields, parseProxyDraft, type ProxyProtocol } from "./proxyUrl";
 
 const MODES: ProxyMode[] = ["system", "custom", "off"];
+const PROTOCOLS: ProxyProtocol[] = ["http", "https", "socks5"];
+const PROTOCOL_LABELS: Record<ProxyProtocol, string> = { http: "HTTP", https: "HTTPS", socks5: "SOCKS5" };
 const LABELS: Record<ProxyMode, MessageKey> = { system: N_("network.system"), custom: N_("common.custom"), off: N_("common.direct") };
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : typeof error === "string" ? error : fallback;
 
@@ -68,10 +70,11 @@ export function ProxySettingsOverlay({
 }) {
   const toast = useToast();
   const [mode, setMode] = useState<ProxyMode>("system");
-  const [url, setUrl] = useState("");
+  const [protocol, setProtocol] = useState<ProxyProtocol>("http");
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [visible, setVisible] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -115,11 +118,12 @@ export function ProxySettingsOverlay({
       setProfileName(editing.name);
       setProfileProbes({});
       setMode(next.mode);
-      setUrl(parsed.address);
+      setProtocol(parsed.protocol);
+      setHost(parsed.host);
+      setPort(parsed.port);
       setUsername(parsed.username);
       setPassword(parsed.password);
-      setVisible(false);
-      setPasswordVisible(false);
+            setPasswordVisible(false);
       setReady(true);
     } catch (failure) {
       if (generation === request.current) setLoadError(message(failure, tr("network.failedToReadProxySettingsPlease")));
@@ -130,8 +134,7 @@ export function ProxySettingsOverlay({
 
   useEffect(() => {
     if (!open) return;
-    setVisible(false);
-    setProbe(null);
+        setProbe(null);
     setError("");
     void read();
     const invalidateProbe = () => { probeGeneration.current++; setProbe(null); };
@@ -148,8 +151,7 @@ export function ProxySettingsOverlay({
   const close = () => {
     if (pending.current) return;
     request.current++;
-    setVisible(false);
-    onClose();
+        onClose();
   };
   const change = () => { probeGeneration.current++; setProbe(null); setError(""); };
   const selectProfile = (profile: ProxyProfile, force = false) => {
@@ -157,11 +159,12 @@ export function ProxySettingsOverlay({
     const parsed = parseProxyDraft(profile.url);
     setEditingId(profile.id);
     setProfileName(profile.name);
-    setUrl(parsed.address);
+    setProtocol(parsed.protocol);
+    setHost(parsed.host);
+    setPort(parsed.port);
     setUsername(parsed.username);
     setPassword(parsed.password);
-    setVisible(false);
-    setPasswordVisible(false);
+        setPasswordVisible(false);
     change();
   };
   const addProfile = () => {
@@ -252,7 +255,7 @@ export function ProxySettingsOverlay({
     if (pending.current || !ready) return;
     let targetUrl = "";
     if (mode === "custom") {
-      const composed = composeProxyDraft(url, username, password);
+      const composed = composeProxyFields(protocol, host, port, username, password);
       if (!composed.ok) {
         setError(tr(composed.errorKey));
         return;
@@ -281,11 +284,12 @@ export function ProxySettingsOverlay({
         }
         const parsed = parseProxyDraft(next.url || "");
         setMode(next.mode);
-        setUrl(parsed.address);
+        setProtocol(parsed.protocol);
+        setHost(parsed.host);
+        setPort(parsed.port);
         setUsername(parsed.username);
         setPassword(parsed.password);
-        setVisible(false);
-        onSaved?.(next);
+                onSaved?.(next);
         onClose();
         window.dispatchEvent(new Event("hg:proxy-changed"));
         toast(tr("network.proxySettingsSaved", tr(LABELS[next.mode])), "ok");
@@ -376,34 +380,46 @@ export function ProxySettingsOverlay({
                 onChange={event => { setProfileName(event.target.value); change(); }} />
             </div>
             <div>
-              <label htmlFor="proxy-address" className="block text-[14px] text-on mb-2">{tr("network.proxyUrl")}</label>
-              <div className="relative">
-                <Input id="proxy-address" aria-label={tr("network.proxyUrl")} type={visible ? "text" : "password"} value={url}
-                  disabled={disabled} autoComplete="off" autoCapitalize="none" spellCheck={false}
-                  placeholder="http://127.0.0.1:7890" aria-invalid={!!error} aria-describedby={hintId}
-                  className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`} style={{ paddingRight: isMobile ? 52 : 42 }}
-                  onChange={event => { setUrl(event.target.value); change(); }}
+              <span className="block text-[14px] text-on mb-2">{tr("network.proxyProtocol")}</span>
+              <SegmentedControl aria-label={tr("network.proxyProtocol")} activeIndex={PROTOCOLS.indexOf(protocol)}>
+                {PROTOCOLS.map(value => <Button key={value} disabled={disabled} aria-pressed={protocol === value}
+                  className={isMobile ? "min-h-12" : ""} onClick={() => { setProtocol(value); change(); }}>{PROTOCOL_LABELS[value]}</Button>)}
+              </SegmentedControl>
+            </div>
+            <div className="flex gap-3">
+              <div className="flex-1 min-w-0">
+                <label htmlFor="proxy-host" className="block text-[14px] text-on mb-2">{tr("network.proxyHost")}</label>
+                <Input id="proxy-host" aria-label={tr("network.proxyHost")} type="text" value={host}
+                  disabled={disabled} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  placeholder="192.168.1.1" aria-invalid={!!error} aria-describedby={hintId}
+                  className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+                  onChange={event => { setHost(event.target.value); change(); }}
                   onPaste={event => {
-                    if (username || password) return;
+                    const pasted = event.clipboardData.getData("text").trim();
+                    if (!pasted.includes("://") && !pasted.includes("@")) return;
                     const el = event.currentTarget;
                     const fullReplace = el.value.length === 0 || (el.selectionStart === 0 && el.selectionEnd === el.value.length);
                     if (!fullReplace) return;
-                    const pasted = event.clipboardData.getData("text");
                     const parsed = parseProxyDraft(pasted);
-                    if (!parsed.hasAuth) return;
+                    if (!parsed.host) return;
                     event.preventDefault();
-                    setUrl(parsed.address);
-                    setUsername(parsed.username);
-                    setPassword(parsed.password);
+                    setProtocol(parsed.protocol);
+                    setHost(parsed.host);
+                    setPort(parsed.port);
+                    if (parsed.hasAuth && !username && !password) {
+                      setUsername(parsed.username);
+                      setPassword(parsed.password);
+                    }
                     change();
                   }} />
-                <Button
-                  type="button"
-                  disabled={disabled}
-                  className={eyeBtnClass}
-                  onClick={() => setVisible(value => !value)} aria-label={visible ? tr("network.hideUrl") : tr("network.showUrl")} aria-pressed={visible}>
-                  {visible ? <IEyeOff size={isMobile ? 20 : 16} /> : <IEye size={isMobile ? 20 : 16} />}
-                </Button>
+              </div>
+              <div className="w-28 shrink-0">
+                <label htmlFor="proxy-port" className="block text-[14px] text-on mb-2">{tr("network.proxyPort")}</label>
+                <Input id="proxy-port" aria-label={tr("network.proxyPort")} type="text" inputMode="numeric" value={port}
+                  disabled={disabled} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  placeholder="7890" aria-invalid={!!error} aria-describedby={hintId}
+                  className={`w-full min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+                  onChange={event => { setPort(event.target.value.replace(/[^0-9]/g, "").slice(0, 5)); change(); }} />
               </div>
             </div>
             <div className={isMobile ? "space-y-3" : "grid grid-cols-2 gap-3"}>
