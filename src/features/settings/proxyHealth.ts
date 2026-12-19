@@ -6,6 +6,7 @@ import {
   loadFailPromptEnabled,
   loadProfiles,
   storeProfileProbe,
+  storeSourceHealth,
 } from "./proxyProfiles";
 import { claimProxyPrompt, releaseProxyPrompt } from "./proxyPromptGate";
 
@@ -94,6 +95,7 @@ export async function checkProxyHealth(): Promise<void> {
       const result = await api.proxyTest("custom", current.url);
       ok = result.ok;
       storeProfileProbe(current.id, { ok: result.ok, ms: result.ms });
+      storeSourceHealth(result.source_ok);
     } catch {
       storeProfileProbe(current.id, { ok: false, ms: 0 });
     }

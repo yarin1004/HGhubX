@@ -2495,6 +2495,7 @@
     "update.versionInfoCopied": "Version info copied",
     "update.view": "View",
     "update.viewNow": "View Now",
-    "update.willVerifyAutomaticallyAfterDownload": "Will verify automatically after download"
+    "update.willVerifyAutomaticallyAfterDownload": "Will verify automatically after download",
+    "network.sourceAbnormal": "Source down"
   }
 }

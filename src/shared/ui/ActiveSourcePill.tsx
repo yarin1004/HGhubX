@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Button } from "./ios/controls";
 import { useSourceState } from "../model/store";
 import { openSourceSwitcher } from "../model/quickOverlays";
@@ -17,6 +18,24 @@ export function ActiveSourcePill({
   onClick?: () => void;
   className?: string;
 }) {
+  const [sourceAbnormal, setSourceAbnormal] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("hghubx_source_health") === "abnormal";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const onChanged = () => {
+      try {
+        setSourceAbnormal(window.localStorage.getItem("hghubx_source_health") === "abnormal");
+      } catch {
+        setSourceAbnormal(false);
+      }
+    };
+    window.addEventListener("hg:source-health-changed", onChanged);
+    return () => window.removeEventListener("hg:source-health-changed", onChanged);
+  }, []);
   const source = useSourceState() as ReturnType<typeof useSourceState> | null;
   const organization = useSourceOrganization();
   if (!source || source.sourceStateStatus !== "ready" || !source.activeSource) return null;
@@ -51,9 +70,14 @@ export function ActiveSourcePill({
       title={sourceName}
       onClick={handleClick}
       className={`ios-source-pill pressable ${className}`.trim()}
+      style={sourceAbnormal ? { borderColor: "#FFB020", color: "#FFB020" } : undefined}
     >
-      <ILayers size={14} strokeWidth={1.9} className="shrink-0 text-mut" />
-      <span className="truncate">{sourceName}</span>
+      {sourceAbnormal ? (
+        <span className="shrink-0 rounded-full" style={{ width: 8, height: 8, backgroundColor: "#FFB020" }} />
+      ) : (
+        <ILayers size={14} strokeWidth={1.9} className="shrink-0 text-mut" />
+      )}
+      <span className="truncate">{sourceAbnormal ? tr("network.sourceAbnormal") : sourceName}</span>
       <IChevronDown size={13} className="shrink-0 text-mut" />
     </Button>
   );

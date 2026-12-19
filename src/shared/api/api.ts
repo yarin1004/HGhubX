@@ -727,7 +727,7 @@ export type ProxyState = {
   system_proxy?: boolean;
   env_proxy?: boolean;
 };
-export type ProxyProbe = { ok: boolean; status?: number | null; ms: number; error?: string; via?: string };
+export type ProxyProbe = { ok: boolean; source_ok?: boolean; status?: number | null; ms: number; error?: string; via?: string };
 export type WifiSsidResult = {
   outcome: "ok" | "not_connected" | "permission_denied" | "unavailable" | "error";
   ssid?: string | null;

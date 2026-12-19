@@ -13,6 +13,7 @@ import {
   storeProfileProbe,
   storeProfileProbes,
   storeProfiles,
+  storeSourceHealth,
   type ProxyProfile,
   type ProxyProfileProbe,
 } from "./proxyProfiles";
@@ -63,6 +64,7 @@ export function ProxyCategoryPill({ active }: { active: boolean }) {
     try {
       const result = await api.proxyTest("custom", profile.url);
       setProbes(storeProfileProbe(profile.id, { ok: result.ok, ms: result.ms }));
+      storeSourceHealth(result.source_ok);
     } catch {
       setProbes(storeProfileProbe(profile.id, { ok: false, ms: 0 }));
     }
@@ -133,6 +135,7 @@ export function ProxyCategoryPill({ active }: { active: boolean }) {
           try {
             const result = await api.proxyTest("custom", profile.url);
             nextProbes[profile.id] = { ok: result.ok, ms: result.ms };
+            storeSourceHealth(result.source_ok);
           } catch {
             nextProbes[profile.id] = { ok: false, ms: 0 };
           }

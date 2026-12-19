@@ -2495,6 +2495,7 @@
     "update.versionInfoCopied": "版本資訊已複製",
     "update.view": "檢視",
     "update.viewNow": "立即檢視",
-    "update.willVerifyAutomaticallyAfterDownload": "下載完成後將自動驗證"
+    "update.willVerifyAutomaticallyAfterDownload": "下載完成後將自動驗證",
+    "network.sourceAbnormal": "源站異常"
   }
 }

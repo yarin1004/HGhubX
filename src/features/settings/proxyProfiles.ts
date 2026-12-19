@@ -182,3 +182,29 @@ export function storeWifiRule(rule: ProxyWifiRule) {
   }
   window.dispatchEvent(new Event(WIFI_RULE_CHANGED_EVENT));
 }
+
+/** 源站健康状态：代理通但源站不通时为 abnormal，分类页源胶囊变黄提示。 */
+export const SOURCE_HEALTH_EVENT = "hg:source-health-changed";
+const SOURCE_HEALTH_KEY = "hghubx_source_health";
+
+export function loadSourceAbnormal(): boolean {
+  try {
+    return window.localStorage.getItem(SOURCE_HEALTH_KEY) === "abnormal";
+  } catch {
+    return false;
+  }
+}
+
+export function storeSourceHealth(sourceOk: boolean | undefined): void {
+  if (sourceOk === undefined) return;
+  try {
+    const next = sourceOk ? "ok" : "abnormal";
+    if (window.localStorage.getItem(SOURCE_HEALTH_KEY) !== next) {
+      window.localStorage.setItem(SOURCE_HEALTH_KEY, next);
+      window.dispatchEvent(new Event(SOURCE_HEALTH_EVENT));
+    }
+  } catch {
+    // 存储不可用时仅靠事件通知当前页面。
+    window.dispatchEvent(new Event(SOURCE_HEALTH_EVENT));
+  }
+}
