@@ -3580,12 +3580,11 @@ export class WifiBridgePlugin extends AsyncPluginBase {
 
   private hasLocationPermission(): boolean {
     try {
-      const bundleInfo: bundleManager.BundleInfo =
-        bundleManager.getBundleInfoForSelfSync(
-          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION,
-        );
+      const bundleInfo = bundleManager.getBundleInfoForSelfSync(
+        bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION,
+      );
       const tokenId: number = bundleInfo.appInfo.accessTokenId;
-      const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+      const atManager = abilityAccessCtrl.createAtManager();
       return (
         atManager.checkAccessTokenSync(tokenId, 'ohos.permission.APPROXIMATELY_LOCATION') ===
         abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED
@@ -3597,13 +3596,12 @@ export class WifiBridgePlugin extends AsyncPluginBase {
 
   private async requestLocationPermission(context: BridgeCallContext): Promise<boolean> {
     try {
-      const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+      const atManager = abilityAccessCtrl.createAtManager();
       const permissions: Permissions[] = [
         'ohos.permission.APPROXIMATELY_LOCATION',
         'ohos.permission.LOCATION',
       ];
-      const result: abilityAccessCtrl.PermissionRequestResult =
-        await atManager.requestPermissionsFromUser(context.abilityContext, permissions);
+      const result = await atManager.requestPermissionsFromUser(context.abilityContext, permissions);
       return result.authResults.length > 0 && result.authResults[0] === 0;
     } catch (_err) {
       return false;
@@ -3641,7 +3639,7 @@ export class WifiBridgePlugin extends AsyncPluginBase {
       if (!wifiManager.isWifiActive()) {
         return { typeName: WIFI_RESPONSE_TYPE, value: new WifiSsidResponse('not_connected', '') };
       }
-      const info: wifiManager.WifiLinkedInfo = await wifiManager.getLinkedInfo();
+      const info = await wifiManager.getLinkedInfo();
       const ssid: string = normalizeSsid(info.ssid);
       if (ssid.length > 0) {
         return { typeName: WIFI_RESPONSE_TYPE, value: new WifiSsidResponse('ok', ssid) };
