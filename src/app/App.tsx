@@ -34,6 +34,7 @@ import { useContentPreferences } from "../shared/model/contentPreferences";
 import { autoLineEnabled } from "../shared/network/autoLine";
 import { ProxyWifiLeavePrompt } from "../features/settings/ProxyWifiLeavePrompt";
 import { ProxyHealthPrompt } from "../features/settings/ProxyHealthPrompt";
+import { useProxyAutoFastest } from "../features/settings/proxyAutoFastest";
 import { readLanBgSync, writeLanBgSync } from "../shared/storage/storage";
 import {
   applyStandardLanSyncPayload,
@@ -2188,6 +2189,7 @@ const App = memo(function App() {
   }, []);
 
   useEffect(() => initMobileHaptics(), []);
+  useProxyAutoFastest();
 
   useEffect(() => {
     if (!import.meta.env.DEV || sourceStateStatus !== "ready" || !activeSource?.capabilities.home) return;

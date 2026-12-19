@@ -25,6 +25,44 @@ export const WIFI_RULE_CHANGED_EVENT = "hg:proxy-wifi-rule-changed";
 export const PROBES_KEY = "hghubx_proxy_probes";
 export const FAIL_PROMPT_KEY = "hghubx_proxy_fail_prompt";
 export const FAIL_PROMPT_CHANGED_EVENT = "hg:proxy-fail-prompt-changed";
+export const AUTO_FASTEST_KEY = "hghubx_proxy_auto_fastest";
+export const AUTO_FASTEST_CHANGED_EVENT = "hg:proxy-auto-fastest-changed";
+
+/** 「自动选最快」设置：定时测速全部配置，自动切延迟最低的。 */
+export type ProxyAutoFastest = {
+  enabled: boolean;
+  /** 测速间隔（分钟），1-120，默认 15。 */
+  intervalMinutes: number;
+  /** 切换门槛（ms），0-1000，默认 50；0 表示有更快的就切。 */
+  thresholdMs: number;
+};
+
+export function loadAutoFastest(): ProxyAutoFastest {
+  const fallback: ProxyAutoFastest = { enabled: false, intervalMinutes: 15, thresholdMs: 50 };
+  try {
+    const raw = localStorage.getItem(AUTO_FASTEST_KEY);
+    if (!raw) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return fallback;
+    const value = parsed as Partial<ProxyAutoFastest>;
+    const interval = typeof value.intervalMinutes === "number" && Number.isFinite(value.intervalMinutes)
+      ? Math.min(120, Math.max(1, Math.round(value.intervalMinutes))) : fallback.intervalMinutes;
+    const threshold = typeof value.thresholdMs === "number" && Number.isFinite(value.thresholdMs)
+      ? Math.min(1000, Math.max(0, Math.round(value.thresholdMs))) : fallback.thresholdMs;
+    return { enabled: value.enabled === true, intervalMinutes: interval, thresholdMs: threshold };
+  } catch {
+    return fallback;
+  }
+}
+
+export function storeAutoFastest(setting: ProxyAutoFastest) {
+  try {
+    localStorage.setItem(AUTO_FASTEST_KEY, JSON.stringify(setting));
+  } catch {
+    // 存储不可用时仅本会话生效，由调用方状态持有。
+  }
+  window.dispatchEvent(new Event(AUTO_FASTEST_CHANGED_EVENT));
+}
 
 /** 「代理不通时提醒切换」开关，默认开启。 */
 export function loadFailPromptEnabled(): boolean {

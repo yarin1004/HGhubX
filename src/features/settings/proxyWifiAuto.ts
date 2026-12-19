@@ -14,6 +14,8 @@ import {
 
 /**
  * WiFi 自动切换代理引擎：APP 启动、网络变化与定时轮询时检测当前 SSID。
+ * 手动选择优先：规则只在 WiFi 连接状态变化（连上/离开指定 SSID）的那一刻
+ * 触发一次，之后手动切换的代理一直生效到下一次状态变化，不再轮询纠正。
  * 连上指定 SSID 自动切 on 配置；离开指定 SSID 时，若规则记住了选择
  * （offRemembered）自动切 off 目标，否则派发离开事件由 App 层弹窗手动选。
  * 仅在自定义模式下切换/弹窗；读不到 SSID（无权限/平台不支持）时不做任何
@@ -29,6 +31,9 @@ let checking = false;
 let lastMatched: boolean | null = null;
 /** 本次离开是否已弹窗；重新连上指定 SSID 后复位，防轮询重复弹窗。 */
 let promptedForLeave = false;
+/** 最近一次 WiFi 状态变化时刻，供自动选最快让行（WiFi 切换优先）。 */
+let lastTransitionAt = 0;
+export function lastWifiTransitionAt(): number { return lastTransitionAt; }
 
 async function switchToProfile(target: ProxyProfile): Promise<void> {
   await api.proxySet("custom", target.url);
@@ -56,6 +61,10 @@ export async function checkProxyWifiRule(): Promise<void> {
     const wasMatched = lastMatched;
     lastMatched = matched;
     if (matched) promptedForLeave = false;
+    // 手动优先：只在状态变化那一刻触发；状态未变时用户手动选的代理保持生效。
+    const transition = wasMatched === null || wasMatched !== matched;
+    if (!transition) return;
+    lastTransitionAt = Date.now();
 
     const state = await api.proxyState();
     if (state.mode !== "custom") return;
@@ -95,7 +104,8 @@ export async function checkProxyWifiRule(): Promise<void> {
     const detail: ProxyWifiLeftDetail = { ssid: rule.ssid.trim(), onProfileId: onProfile.id };
     window.dispatchEvent(new CustomEvent<ProxyWifiLeftDetail>(WIFI_LEFT_EVENT, { detail }));
   } catch {
-    // 检测/切换失败静默等待下次轮询，不打扰用户。
+    // 切换失败时恢复旧状态，下次轮询按状态变化重试；不打扰用户。
+    lastMatched = null;
   } finally {
     checking = false;
   }
@@ -111,13 +121,14 @@ export function useProxyWifiAutoSwitch(): void {
     const onVisibility = () => { if (!document.hidden) check(); };
     window.addEventListener("online", check);
     window.addEventListener("offline", check);
-    window.addEventListener(WIFI_RULE_CHANGED_EVENT, check);
+    const onRuleChanged = () => { lastMatched = null; promptedForLeave = false; check(); };
+    window.addEventListener(WIFI_RULE_CHANGED_EVENT, onRuleChanged);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("online", check);
       window.removeEventListener("offline", check);
-      window.removeEventListener(WIFI_RULE_CHANGED_EVENT, check);
+      window.removeEventListener(WIFI_RULE_CHANGED_EVENT, onRuleChanged);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);

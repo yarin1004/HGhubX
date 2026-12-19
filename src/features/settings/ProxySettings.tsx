@@ -9,16 +9,19 @@ import { tr, trDynamic, N_, type MessageKey } from "../../shared/i18n";
 import { composeProxyFields, parseProxyDraft, type ProxyProtocol } from "./proxyUrl";
 import {
   loadActiveProfileId,
+  loadAutoFastest,
   loadFailPromptEnabled,
   loadProfileProbes,
   loadProfiles,
   loadWifiRule,
   newProfileId,
+  storeAutoFastest,
   storeFailPromptEnabled,
   storeProfileProbe,
   storeProfiles,
   storeWifiRule,
   WIFI_OFF_DIRECT_ID,
+  type ProxyAutoFastest,
   type ProxyProfile,
   type ProxyWifiRule,
 } from "./proxyProfiles";
@@ -82,6 +85,11 @@ export function ProxySettingsOverlay({
   const [currentWifi, setCurrentWifi] = useState<WifiSsidResult | null>(null);
   const [wifiBusy, setWifiBusy] = useState(false);
   const [failPromptEnabled, setFailPromptEnabled] = useState(() => loadFailPromptEnabled());
+  const [autoFastest, setAutoFastest] = useState<ProxyAutoFastest>(() => loadAutoFastest());
+  const [fastestSheetOpen, setFastestSheetOpen] = useState(false);
+  const [fastestDraft, setFastestDraft] = useState<{ intervalMinutes: string; thresholdMs: string }>(
+    { intervalMinutes: "15", thresholdMs: "50" },
+  );
   const [testAllProgress, setTestAllProgress] = useState<{ done: number; total: number } | null>(null);
   const request = useRef(0);
   const probeGeneration = useRef(0);
@@ -120,6 +128,7 @@ export function ProxySettingsOverlay({
             setPasswordVisible(false);
       setWifiRule(loadWifiRule());
       setFailPromptEnabled(loadFailPromptEnabled());
+      setAutoFastest(loadAutoFastest());
       setReady(true);
       void refreshCurrentWifi(false);
     } catch (failure) {
@@ -208,6 +217,27 @@ export function ProxySettingsOverlay({
     storeWifiRule(next);
     setWifiSheetOpen(false);
     toast(tr("network.proxyWifiSaved"), "ok");
+  };
+  const openFastestSheet = () => {
+    if (disabled) return;
+    setFastestDraft({
+      intervalMinutes: String(autoFastest.intervalMinutes),
+      thresholdMs: String(autoFastest.thresholdMs),
+    });
+    setFastestSheetOpen(true);
+  };
+  const saveAutoFastest = () => {
+    const interval = Number.parseInt(fastestDraft.intervalMinutes, 10);
+    const threshold = Number.parseInt(fastestDraft.thresholdMs, 10);
+    const next: ProxyAutoFastest = {
+      ...autoFastest,
+      intervalMinutes: Number.isFinite(interval) ? Math.min(120, Math.max(1, interval)) : 15,
+      thresholdMs: Number.isFinite(threshold) ? Math.min(1000, Math.max(0, threshold)) : 50,
+    };
+    setAutoFastest(next);
+    storeAutoFastest(next);
+    setFastestSheetOpen(false);
+    toast(tr("network.proxyAutoFastestSaved"), "ok");
   };
   const selectProfile = (profile: ProxyProfile, force = false) => {
     if (pending.current && !force) return;
@@ -429,6 +459,25 @@ export function ProxySettingsOverlay({
                 <Toggle on={wifiRule.enabled} disabled={disabled || !isHarmony}
                   label={tr("network.proxyWifiAutoSwitch")}
                   onChange={enabled => updateWifiRule({ enabled })} />
+              </div>
+            </div>
+            <div className="rounded-2xl bg-s3/50 px-3.5 py-3">
+              <div className="flex items-center gap-3">
+                <Button disabled={disabled} onClick={openFastestSheet}
+                  aria-label={tr("network.proxyAutoFastest")}
+                  className={`flex-1 min-w-0 text-left ${isMobile ? "min-h-12" : "min-h-10"}`}>
+                  <span className="block text-[14px] text-on">{tr("network.proxyAutoFastest")}</span>
+                  <span className="block text-[12px] text-mut truncate">
+                    {tr("network.proxyAutoFastestSummary", autoFastest.intervalMinutes, autoFastest.thresholdMs)}
+                  </span>
+                </Button>
+                <Toggle on={autoFastest.enabled} disabled={disabled}
+                  label={tr("network.proxyAutoFastest")}
+                  onChange={enabled => {
+                    const next = { ...autoFastest, enabled };
+                    setAutoFastest(next);
+                    storeAutoFastest(next);
+                  }} />
               </div>
             </div>
             <div className="rounded-2xl bg-s3/50 px-3.5 py-3">
@@ -670,6 +719,52 @@ export function ProxySettingsOverlay({
     </div>
   );
 
+  const fastestSheetBody = (
+    <div data-sheet-body="" className="flex flex-col min-h-0 max-h-full"
+      style={isMobile ? undefined : { maxHeight: "min(78dvh, 640px)" }}>
+      <DialogHeader
+        title={tr("network.proxyAutoFastest")}
+        onClose={() => setFastestSheetOpen(false)}
+        closeLabel={tr("network.closeProxySettings")}
+      />
+      <div className={`flex-1 min-h-0 scroll-y overflow-y-auto ${isMobile ? "px-4" : "px-5"} pt-3 pb-5 space-y-4`}>
+        <p className="text-[13px] text-mut leading-relaxed">{tr("network.proxyAutoFastestHint")}</p>
+        <div>
+          <label htmlFor="proxy-fastest-interval" className="block text-[13px] text-mut mb-2">{tr("network.proxyAutoFastestInterval")}</label>
+          <div className="flex items-center gap-2">
+            <Input id="proxy-fastest-interval" aria-label={tr("network.proxyAutoFastestInterval")} type="text" inputMode="numeric"
+              value={fastestDraft.intervalMinutes} disabled={disabled}
+              autoComplete="off" spellCheck={false}
+              className={`w-32 min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+              onChange={event => setFastestDraft(previous => ({
+                ...previous,
+                intervalMinutes: event.target.value.replace(/[^0-9]/g, "").slice(0, 3),
+              }))} />
+            <span className="text-[14px] text-mut">{tr("network.proxyAutoFastestIntervalUnit")}</span>
+          </div>
+        </div>
+        <div>
+          <label htmlFor="proxy-fastest-threshold" className="block text-[13px] text-mut mb-2">{tr("network.proxyAutoFastestThreshold")}</label>
+          <div className="flex items-center gap-2">
+            <Input id="proxy-fastest-threshold" aria-label={tr("network.proxyAutoFastestThreshold")} type="text" inputMode="numeric"
+              value={fastestDraft.thresholdMs} disabled={disabled}
+              autoComplete="off" spellCheck={false}
+              className={`w-32 min-w-0 ${isMobile ? "min-h-12 text-[16px]" : "text-[14px]"}`}
+              onChange={event => setFastestDraft(previous => ({
+                ...previous,
+                thresholdMs: event.target.value.replace(/[^0-9]/g, "").slice(0, 4),
+              }))} />
+            <span className="text-[14px] text-mut">{tr("network.proxyAutoFastestThresholdUnit")}</span>
+          </div>
+        </div>
+        <Button variant="primary" disabled={disabled} onClick={saveAutoFastest}
+          className={`w-full ${isMobile ? "min-h-12" : "min-h-10"} px-3`}>
+          {tr("common.save")}
+        </Button>
+      </div>
+    </div>
+  );
+
   return <>
     {isMobile
       ? <Sheet open={open} onClose={close} label={tr("network.proxyAccess")} avoidNativeKeyboard dismissible={!busy}>{body}</Sheet>
@@ -677,6 +772,9 @@ export function ProxySettingsOverlay({
     {wifiSheetOpen && (isMobile
       ? <Sheet open={wifiSheetOpen} onClose={() => setWifiSheetOpen(false)} label={tr("network.proxyWifiAutoSwitch")} avoidNativeKeyboard>{wifiSheetBody}</Sheet>
       : <Modal open={wifiSheetOpen} onClose={() => setWifiSheetOpen(false)} label={tr("network.proxyWifiAutoSwitch")} width={440}>{wifiSheetBody}</Modal>)}
+    {fastestSheetOpen && (isMobile
+      ? <Sheet open={fastestSheetOpen} onClose={() => setFastestSheetOpen(false)} label={tr("network.proxyAutoFastest")} avoidNativeKeyboard>{fastestSheetBody}</Sheet>
+      : <Modal open={fastestSheetOpen} onClose={() => setFastestSheetOpen(false)} label={tr("network.proxyAutoFastest")} width={440}>{fastestSheetBody}</Modal>)}
   </>;
 }
 
