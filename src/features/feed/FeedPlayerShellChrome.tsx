@@ -2,15 +2,30 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState, type
 import { Button, SegmentedControl } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import type { Episode, Post, VideoCard } from "../../shared/api/types";
-import { usePreferences, useSourceState, type PageInput, type Toast } from "../../shared/model/store";
+import { buildCardOpenPage } from "../../shared/model/cardOpen";
+import { usePreferences, useSourceState, useToast, type PageInput, type Toast } from "../../shared/model/store";
 import { openLinePicker } from "../../shared/model/quickOverlays";
+import { exitDesktopMiniPip, isDesktopMiniPipActive, useDesktopMiniPip } from "../../shared/model/desktopMiniPip";
 import { isDesktopPortraitDockSupported, togglePortraitDock, usePortraitDock } from "../../shared/model/portraitDock";
 import { isPlaybackButtonAlwaysVisible, type PlaybackButton } from "../../shared/model/playbackControls";
 import { Sheet } from "../../shared/ui/ui";
 import { registerOverlayBack } from "../../shared/lib/back";
 import { useViewportLayout } from "../../shared/lib/viewportLayout";
-import { PlaybackProgress, PlaybackTime, PlayerControls, type PlaybackClock, type VideoHandle } from "../playback";
+import {
+  getActivePipTargetVideo,
+  getActivePlaybackControlsSnapshot,
+  isManualPipSupported,
+  PlaybackProgress,
+  PlaybackTime,
+  PlayerControls,
+  toggleUniversalPip,
+  type PlaybackClock,
+  type VideoHandle,
+} from "../playback";
+import type { VideoFit } from "../playback/videoFit";
 import { nextQuickRate } from "../playback/playbackRates";
+import { DanmakuQuickPanel } from "../danmaku/DanmakuQuickPanel";
+import type { DanmakuController } from "../danmaku/useDanmakuSession";
 import type { FeedMeta } from "./useFeedActions";
 import type { FeedPanel } from "./useFeedViewport";
 import { PlaybackSettingsPanel } from "./PlaybackSettingsPanel";
@@ -20,7 +35,7 @@ import { ScrubTimePill, type ScrubPreviewStore } from "./scrubPreviewStore";
 import type { MobileGestureCue } from "./mobileHold";
 import MobileGestureFeedback from "./MobileGestureFeedback";
 import {
-  IBack, IBoltF, IClose, ICompress, IGlobe, IList, ILockF, IMore, INext, IPauseF, IPlayF, ISearch, IVol, IVolMute,
+  IBack, IBoltF, IClose, ICompress, IDanmaku, IGlobe, IList, ILockF, IMore, INext, IPauseF, IPip, IPlayF, ISearch, IVol, IVolMute,
 } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { triggerHaptic } from "../../shared/lib/haptics";
@@ -89,8 +104,8 @@ type Props = {
   quickMenu?: "quality" | "line" | "desktop" | null;
   setQuickMenu?: Dispatch<SetStateAction<"quality" | "line" | "desktop" | null>>;
   onScrubbingChange?: (scrubbing: boolean) => void;
-  portraitFit: "contain" | "cover";
-  setPortraitFit: Dispatch<SetStateAction<"contain" | "cover">>;
+  videoFit: VideoFit;
+  onVideoFit: (fit: VideoFit) => void;
   playKey: string;
   curId: number;
   curEp: number;
@@ -135,6 +150,7 @@ type Props = {
   pushPage: (page: PageInput) => void;
   toast: (msg: string, icon?: Toast["icon"], tag?: string) => void;
   topTools?: ReactNode;
+  danmaku?: DanmakuController;
 };
 
 export function FeedPlayerShellChrome({
@@ -144,17 +160,31 @@ export function FeedPlayerShellChrome({
   muted, setMuted, volume, setVolume, swipeEp, setSwipeEp, preferHevc, setPreferHevc, hasHevc = false, hasQuality = true,
   qualityPlan, qualityOptions: rawQualityOptions, activeQuality: rawActiveQuality = null, qualityMode: rawQualityMode, qualityPillLabel: rawQualityPillLabel,
   onSelectQuality, onLineSwitched, quickMenu = null, setQuickMenu,
-  onScrubbingChange, portraitFit, setPortraitFit,
+  onScrubbingChange, videoFit, onVideoFit,
   playKey, curId, curEp, kind, meta, liked = false, collected = false, likePending = false, collectPending = false, onLike, onFav, likeCount, collectCount, episodes, related,
   follows, followPending, post, articleHtml, panel, setPanel, onSeatedDetailChange,
   scrubbing: isScrubbing, scrubPreview, scrub = null, barPct = null, onBarDown, onBarMove, onBarUp,
   pickEp, desktopNext, onNext, lockControls, landscapeVideo = false, enterFs, toggleFull, exitFs,
-  onFollow, openTag, openTagMenu, closePanels, pushPage, toast, topTools,
+  onFollow, openTag, openTagMenu, closePanels, pushPage, toast, topTools, danmaku,
 }: Omit<Props, "clean">) {
+  const [danmakuOpen, setDanmakuOpen] = useState(false);
   const { capabilities, lineEpoch, activeSource } = useSourceState();
   const { hiddenPlaybackButtons } = usePreferences();
   const portraitDock = usePortraitDock();
   const portraitDockSupported = isDesktop && isDesktopPortraitDockSupported();
+  const miniPip = useDesktopMiniPip();
+  const pipSupported = isManualPipSupported();
+  useEffect(() => {
+    if (!active) return undefined;
+    const onMiniMute = (e: Event) => {
+      const video = videoRef.current?.el() ?? null;
+      if (!video || getActivePlaybackControlsSnapshot().video !== video) return;
+      e.preventDefault();
+      setMuted((m) => !m);
+    };
+    window.addEventListener("hg:mini-pip-toggle-mute", onMiniMute);
+    return () => window.removeEventListener("hg:mini-pip-toggle-mute", onMiniMute);
+  }, [active, videoRef, setMuted]);
   const qualityOptions = rawQualityOptions ?? qualityPlan?.options;
   const activeQuality = rawActiveQuality ?? qualityPlan?.active ?? null;
   const qualityMode = rawQualityMode ?? qualityPlan?.mode;
@@ -281,8 +311,8 @@ export function FeedPlayerShellChrome({
     : vpLandscape
       ? "max(8px, var(--native-sat, 0px), env(safe-area-inset-top, 0px))"
       : "calc(var(--sat, 0px) + 6px)";
-  const fsHeaderRightPad = 24 + (hasQuality ? 50 : 0) + (!isHidden("mute") ? 42 : 0) + (hasMedia && !isHidden("lockControls") ? 42 : 0) + 36;
-  const fsHeaderRightPadNarrow = 20 + (hasQuality ? 40 : 0) + (!isHidden("mute") ? 36 : 0) + (hasMedia && !isHidden("lockControls") ? 36 : 0) + 32;
+  const fsHeaderRightPad = 24 + (hasQuality ? 50 : 0) + (!isHidden("mute") ? 42 : 0) + (hasMedia && !isHidden("lockControls") ? 42 : 0) + (pipSupported && !playbackDisabled && !isHidden("pip") ? 42 : 0) + 36;
+  const fsHeaderRightPadNarrow = 20 + (hasQuality ? 40 : 0) + (!isHidden("mute") ? 36 : 0) + (hasMedia && !isHidden("lockControls") ? 36 : 0) + (pipSupported && !playbackDisabled && !isHidden("pip") ? 36 : 0) + 32;
   const legacyPct = barPct ?? (scrub ? scrub.pct / 100 : null);
   const scrubbing = isScrubbing ?? legacyPct !== null;
   const detailBody = (onClose?: () => void) => (
@@ -290,7 +320,7 @@ export function FeedPlayerShellChrome({
       related={capabilities.detail.related ? related : []} following={follows.includes(meta.authorId)} followPending={followPending}
       onFollow={() => void onFollow()} onTag={openTag} onBlockTag={tag => openTagMenu([tag])} onClose={onClose}
       onAuthor={() => { if (capabilities.catalog.authors && meta.authorId > 0) { closePanels(); pushPage({ kind: "user", id: meta.authorId, name: meta.author }); } }}
-      onRelated={(video, visible) => { closePanels(); pushPage({ kind: "feed", videoIds: visible.map(item => item.id), index: visible.findIndex(item => item.id === video.id), title: tr("feed.relatedVideos") }); }} />
+      onRelated={(video, visible) => { closePanels(); pushPage(buildCardOpenPage(video, visible, tr("feed.relatedVideos"))); }} />
   );
 
   return (
@@ -298,12 +328,15 @@ export function FeedPlayerShellChrome({
       {/* 桌面控制条 */}
       {isDesktop && !playbackDisabled && (
         <PlayerControls
+          videoFit={videoFit} onVideoFit={onVideoFit}
           paused={paused} duration={duration} rate={rate}
           clock={playbackClock}
           muted={muted} volume={volume} theater={theater} fullscreen={fullscreen}
           portraitDockVisible={portraitDockSupported && (portraitDock.isPortrait || portraitDock.active)}
           portraitDocked={portraitDockSupported && portraitDock.active}
           portraitDockBusy={portraitDock.busy}
+          pipVisible={pipSupported}
+          pipActive={miniPip.active}
           visible={active && !idle}
           seekEnabled={active && !controlsLocked}
           seekKey={playKey}
@@ -333,6 +366,8 @@ export function FeedPlayerShellChrome({
           }}
           onOpenLines={capabilities.lines ? openLinePicker : undefined}
           onOpenShortcuts={() => window.dispatchEvent(new Event("hg:open-shortcuts"))}
+          danmakuOn={danmaku?.enabled}
+          onOpenDanmaku={danmaku && kind === "video" ? () => setDanmakuOpen(true) : undefined}
           onScrubbingChange={onScrubbingChange}
           onToggle={() => videoRef.current?.toggle()}
           onSeek={(t, source) => { videoRef.current?.seek(t, source); playbackClock.publish(t); }}
@@ -343,7 +378,15 @@ export function FeedPlayerShellChrome({
           onLock={lockControls}
           onTheater={() => setTheater((v) => !v)}
           onPortraitDock={portraitDockSupported ? () => { void togglePortraitDock(); } : undefined}
-          onFullscreen={toggleFull}
+          onTogglePip={pipSupported ? () => toggleUniversalPip(videoRef.current?.el() ?? null, {
+            onNotice: (msg) => toast(msg, "info", "playback-hint"),
+          }) : undefined}
+          onFullscreen={() => {
+            if (isDesktopMiniPipActive()) {
+              void exitDesktopMiniPip({ restoreMaximized: false, restoreBounds: false });
+            }
+            toggleFull();
+          }}
           onNext={onNext}
         />
       )}
@@ -463,18 +506,11 @@ export function FeedPlayerShellChrome({
             )}
             <PlaybackTime clock={playbackClock} duration={duration} padMinutes active={active && fs && !idle} className="mobile-fs-time flex-1 min-w-0 truncate text-[12px] font-semibold hg-ink-2 tabular-nums" />
             <div className="ml-auto flex items-center gap-2 shrink-0">
-              {kind === "video" && capabilities.detail.episodes && episodes.length > 1 && !isHidden("episodePicker") && (
-                landscapeStage ? (
-                  <Button onClick={() => setPanel("episodes")} aria-label={tr("common.episodes")}
-                    className="mobile-fs-pill hg-chip shrink-0 flex items-center gap-1 px-3 h-9 rounded-full text-[12.5px] font-semibold hg-ink-2 pressable">
-                    <IList size={15} /><span>{tr("common.episodes")}</span>
-                  </Button>
-                ) : (
-                  <Button onClick={() => setPanel("episodes")} aria-label={tr("common.episodes")} title={tr("common.episodes")}
-                    className="mobile-fs-btn mobile-fs-ep-icon hg-chip shrink-0 rounded-full flex items-center justify-center pressable">
-                    <IList size={17} />
-                  </Button>
-                )
+              {landscapeStage && kind === "video" && capabilities.detail.episodes && episodes.length > 1 && !isHidden("episodePicker") && (
+                <Button onClick={() => setPanel("episodes")} aria-label={tr("common.episodes")}
+                  className="mobile-fs-pill hg-chip shrink-0 flex items-center gap-1 px-3 h-9 rounded-full text-[12.5px] font-semibold hg-ink-2 pressable">
+                  <IList size={15} /><span>{tr("common.episodes")}</span>
+                </Button>
               )}
               {landscapeStage && quickLines.canShow && !playbackDisabled && (
                 <Button
@@ -507,8 +543,25 @@ export function FeedPlayerShellChrome({
                 className={`mobile-fs-pill shrink-0 flex items-center gap-1 px-3 h-9 rounded-full text-[13px] font-bold pressable ${effRate !== 1 ? "bg-white text-[#191919]" : "hg-chip hg-ink-2"}`}>
                 <IBoltF size={12} />{effRate}x
               </Button>}
+              {!landscapeStage && kind === "video" && capabilities.detail.episodes && episodes.length > 1 && !isHidden("episodePicker") && (
+                <Button onClick={() => setPanel("episodes")} aria-label={tr("common.episodes")} title={tr("common.episodes")}
+                  className="mobile-fs-btn mobile-fs-ep-icon hg-chip shrink-0 rounded-full flex items-center justify-center pressable">
+                  <IList size={17} />
+                </Button>
+              )}
+              {danmaku && kind === "video" && !playbackDisabled && (
+                <Button
+                  type="button"
+                  aria-label={tr("danmaku.title")}
+                  aria-pressed={danmaku.enabled}
+                  onClick={() => { triggerHaptic("tap"); setDanmakuOpen(true); }}
+                  className={`mobile-fs-btn hg-chip shrink-0 rounded-full flex items-center justify-center pressable${danmaku.enabled ? " is-on" : " opacity-75"}`}
+                >
+                  <IDanmaku size={16} />
+                </Button>
+              )}
               {!isHidden("fullscreen") && <Button onClick={exitFs} aria-label={tr("feed.exitFullscreen")}
-                className="mobile-fs-exit mobile-fs-btn hg-chip shrink-0 w-9 h-9 rounded-full flex items-center justify-center pressable">
+                className="mobile-fs-exit mobile-fs-btn hg-chip shrink-0 rounded-full flex items-center justify-center pressable">
                 <ICompress size={17} />
               </Button>}
             </div>
@@ -622,8 +675,7 @@ export function FeedPlayerShellChrome({
               rate={effRate} onRate={(value) => { onUnlockSpeed(); setRate(value); videoRef.current?.rate(value); }}
               preferHevc={preferHevc} onPreferHevc={setPreferHevc}
               qualityOptions={qualityOptions} activeQualityId={activeQuality?.id ?? null} onSelectQuality={onSelectQuality}
-              portraitFit={portraitFit} onPortraitFit={setPortraitFit}
-              showPortraitFit={!fs && !vpLandscape && !duoSeatedActive}
+              videoFit={videoFit} onVideoFit={onVideoFit}
               hasMedia={hasMedia}
               playbackDisabled={playbackDisabled}
               muted={muted} onToggleMuted={() => setMuted(value => !value)}
@@ -645,10 +697,16 @@ export function FeedPlayerShellChrome({
                 setPanel(null);
                 toast(tr("feed.replayingFromStart"), "info", "playback-hint");
               }}
+              onEnterPip={pipSupported ? () => toggleUniversalPip(videoRef.current?.el() ?? null, {
+                onBeforeEnter: () => setPanel(null),
+                onNotice: (msg) => toast(msg, "info", "playback-hint"),
+              }) : undefined}
               fs={fs}
               fullscreenHidden={!duoSeatedActive && isHidden("fullscreen")}
               onToggleFullscreen={enterFs ? () => { setPanel(null); if (fs) exitFs(); else enterFs(landscapeVideo); } : undefined}
               onOpenHandoff={canHandoff ? openHandoff : undefined}
+              danmakuOn={danmaku?.enabled}
+              onOpenDanmaku={danmaku && kind === "video" ? () => { setPanel(null); setDanmakuOpen(true); } : undefined}
               onClose={() => setPanel(null)} />
           </Sheet>
 
@@ -747,8 +805,12 @@ export function FeedPlayerShellChrome({
             open={active && handoffPayload !== null}
             onClose={() => setHandoffPayload(null)}
             payload={handoffPayload}
+            useSideDrawer={useSideDrawer}
           />
         </Suspense>
+      )}
+      {danmaku && danmakuOpen && kind === "video" && (
+        <DanmakuQuickPanel open={active && danmakuOpen} onClose={() => setDanmakuOpen(false)} controller={danmaku} useSideDrawer={useSideDrawer} />
       )}
     </>
   );
@@ -790,6 +852,7 @@ export function FeedMobileTopTools({
   onSearch?: () => void;
 }) {
   const { hiddenPlaybackButtons } = usePreferences();
+  const toast = useToast();
   if (isDesktop || controlsLocked || !active || (fs && idle) || (!fs && clean)) return null;
   const qualityOptions = rawQualityOptions ?? qualityPlan?.options;
   const activeQuality = rawActiveQuality ?? qualityPlan?.active ?? null;
@@ -799,6 +862,7 @@ export function FeedMobileTopTools({
     && hiddenPlaybackButtons.includes(button);
   const showFsMute = fs && !!onToggleMuted && !isHidden("mute");
   const showFsLock = fs && !!onLock && !isHidden("lockControls");
+  const showFsPip = fs && isManualPipSupported() && !playbackDisabled && !isHidden("pip");
   const showFsMore = fs && !!onOpenMore;
   const hasDynamicQualities = Boolean(qualityOptions && qualityOptions.length >= 2 && onSelectQuality);
   const isLegacyTwoQuality = hasDynamicQualities && qualityMode === "legacy" && qualityOptions!.length === 2;
@@ -879,6 +943,16 @@ export function FeedMobileTopTools({
           onClick={onLock}
           className="feed-top-tool-btn pressable">
           <ILockF size={16} />
+        </Button>
+      )}
+      {showFsPip && (
+        <Button type="button"
+          aria-label={tr("player.pip")} title={tr("player.pip")}
+          onClick={() => toggleUniversalPip(getActivePipTargetVideo(), {
+            onNotice: (msg) => toast(msg, "info", "playback-hint"),
+          })}
+          className="feed-top-tool-btn pressable">
+          <IPip size={16} />
         </Button>
       )}
       {showFsMore && (
