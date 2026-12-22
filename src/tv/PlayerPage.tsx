@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { api, fmtTime } from "../shared/api/api";
 import { N_, tr, trDynamic, useLocale } from "../shared/i18n";
 import VideoSurface, { preloadHls, type VideoHandle } from "../features/playback/VideoSurface";
+import { VIDEO_FITS, useVideoFit, videoFitLabel } from "../features/playback/videoFit";
 import { createPlaybackClock, type PlaybackClock } from "../features/playback/playbackClock";
 import { formatNetSpeed, useMediaSpeed } from "../features/playback/BufferingIndicator";
 import {
@@ -26,7 +27,9 @@ import {
   type ResolvedQualityOption,
 } from "../features/playback/qualityPolicy";
 import { useContentPreferences } from "../shared/model/contentPreferences";
-import type { Detail, PlayInfo, PlayQuality } from "../shared/api/types";
+import type { Detail, PlayDanmakuSource, PlayInfo, PlayQuality } from "../shared/api/types";
+import { useDanmakuSession } from "../features/danmaku/useDanmakuSession";
+import { TvDanmakuModal } from "./TvDanmakuModal";
 import type { TvContent, TvProgress } from "./model";
 import { focusElement, registerModalElement, useRemoteScope } from "./remote";
 import { TvModal, useTvLanCookieSync } from "./ui";
@@ -60,7 +63,7 @@ type Props = {
   onPreferencesChange?: (preferences: { rate: number; quality: Quality }) => void | Promise<void>;
 };
 
-type TvPreparedStreams = TvStreams & { qualities?: PlayQuality[] };
+type TvPreparedStreams = TvStreams & { qualities?: PlayQuality[]; danmaku?: PlayDanmakuSource };
 type Prepared = { request: string; content: TvContent; parts: TvPart[]; streams: TvPreparedStreams; serial: number; transportEpoch: number };
 type CachedVideoDetail = { scope: string; attempt: number; transportEpoch: number; content: TvContent; parts: TvPart[] };
 type Clock = { key: string; content: TvContent; part: string; seconds: number; duration: number; ready: boolean };
@@ -71,7 +74,7 @@ function extractTvStreams(info: PlayInfo, expectedId: number, expectedPart: stri
     ? { ...info, video_url: qualities[0].url }
     : info;
   const base = playStreams(normalizedInfo, expectedId, expectedPart);
-  return qualities.length > 0 ? { ...base, qualities } : base;
+  return { ...base, ...(qualities.length > 0 ? { qualities } : {}), ...(info.danmaku ? { danmaku: info.danmaku } : {}) };
 }
 
 const PLAYER_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3] as const;
@@ -248,6 +251,7 @@ export default function PlayerPage({
   const preferences = useContentPreferences();
   const { pictureEnhancement } = usePlaybackPreferences();
   const key = `${content.kind}:${content.id}`;
+  const [videoFit, setVideoFit] = useVideoFit(`${sourceKey}:${key}`);
   const [part, setPart] = useState(initialPart);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [denied, setDenied] = useState<{ request: string; content: TvContent } | null>(null);
@@ -266,7 +270,7 @@ export default function PlayerPage({
   const [seek, setSeek] = useState<number | null>(null);
   const [progressFocused, setProgressFocused] = useState(false);
   const [seekHintDismissed, setSeekHintDismissed] = useState(false);
-  const [modal, setModal] = useState<"parts" | "options" | "ended" | "handoff" | null>(null);
+  const [modal, setModal] = useState<"parts" | "options" | "ended" | "handoff" | "danmaku" | null>(null);
   const [rate, setRate] = useState(initialRate);
   const [quality, setQuality] = useState<Quality>(initialQuality);
   const [selectedQualityId, setSelectedQualityId] = useState<string | null>(null);
@@ -884,6 +888,29 @@ export default function PlayerPage({
     ? pendingRestore.current
     : (content.kind === "video" && skipIntroSecs > 0 ? skipIntroSecs : undefined);
 
+  const danmakuEpisodes = useMemo(
+    () => (loaded?.parts ?? []).map((p, idx) => ({
+      ep_num: Number(p.id) || idx + 1,
+      title: p.label,
+      duration: 0,
+      status: 1,
+    })),
+    [loaded?.parts],
+  );
+  const danmaku = useDanmakuSession({
+    active: foreground && !blocked && content.kind === "video",
+    sourceId: activeSource?.id ?? "",
+    videoId: content.id,
+    episodeNum: Number(part) || 1,
+    episodes: danmakuEpisodes,
+    videoTitle: item.title,
+    playKey: session,
+    playingKey: playing ? session : "",
+    paused: !playing,
+    hasNativeCap: Boolean(activeSource?.capabilities?.playback?.danmaku),
+    playDanmaku: loaded?.streams.danmaku,
+  });
+
   return (
     <section ref={playerRootRef} className="tv-player" data-tv-modal={`player:${key}`} aria-label={tr("tv.player", item.title)}>
       {keepSurfaceMounted && (
@@ -892,6 +919,7 @@ export default function PlayerPage({
             key={surfaceKey}
             ref={video}
             src={mediaSrc}
+            fit={videoFit}
             preferDirect={preferDirect}
             active={foreground}
             autoPlay={wanted.current}
@@ -903,6 +931,7 @@ export default function PlayerPage({
             onHlsLevelsChange={setHlsLevels}
             pictureEnhancement={enhancementProp}
             diagnosticContext={diagnosticContextProp}
+            danmaku={danmaku.canvasProps}
             className="tv-player-surface"
             onDuration={value => restore(session, value)}
             onTime={value => {
@@ -1108,6 +1137,11 @@ export default function PlayerPage({
                 <IconOptions />
                 <span>{tr("tv.options")}</span>
               </button>
+              {content.kind === "video" && (
+                <button data-tv-focus="player:danmaku" aria-pressed={danmaku.enabled} onClick={() => { setModal("danmaku"); interact(); }}>
+                  <span>{tr("danmaku.title")}</span>
+                </button>
+              )}
               <button data-tv-focus="player:back" onClick={exit}>
                 <IconBack />
                 <span>{tr("common.back")}</span>
@@ -1178,6 +1212,14 @@ export default function PlayerPage({
               </>
             )}
           </div>
+          <h3 id="player-fit-heading">{tr("feed.aspectFit")}</h3>
+          <div data-tv-region="player-fit" role="group" aria-labelledby="player-fit-heading" className="tv-player-options-row">
+            {VIDEO_FITS.map(value => (
+              <button key={value} data-tv-focus={`player:fit:${value}`} aria-pressed={videoFit === value} onClick={() => setVideoFit(value)}>
+                {videoFitLabel(value)}
+              </button>
+            ))}
+          </div>
           <div data-tv-region="player-options-actions" className="tv-player-options-row">
             <button data-tv-focus="player:favorite" aria-pressed={favorite} disabled={!loaded || favoritePending} onClick={() => void toggleFavorite()}>
               {favorite ? tr("account.unfavorite") : tr("tv.addFavorite")}
@@ -1206,6 +1248,9 @@ export default function PlayerPage({
             <button data-tv-focus="player:ended-back" onClick={exit}>{tr("tv.backToDetails")}</button>
           </div>
         </TvModal>
+      )}
+      {modal === "danmaku" && !blocked && content.kind === "video" && (
+        <TvDanmakuModal controller={danmaku} onClose={() => setModal(null)} />
       )}
       {modal === "handoff" && !blocked && activeSource && !isDemoOfflineSource(activeSource) && (
         <TvHandoffModal
